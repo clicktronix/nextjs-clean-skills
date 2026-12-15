@@ -2,7 +2,7 @@
 // Advisory report, not a gate: where route-private code carries behaviour that a capability
 // would own, and which names of a capability surface nobody outside it reads. Sizes are
 // context only; no count or line total is a threshold.
-// See designing-architecture/references/capability-granularity.md.
+// See designing-architecture/references/placement/capability-granularity.md.
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -24,40 +24,126 @@ const configurationError = (message) => {
   process.exit(2)
 }
 
-let paths
+let loaded
 try {
-  paths = loadArchitecturePaths(import.meta.url, process.argv[2])
+  loaded = loadArchitecturePaths(import.meta.url, process.argv[2])
 } catch (error) {
   configurationError(error.message)
 }
+
+for (const name of ['sourceRoot', 'moduleRoot', 'appRoot']) {
+  if (!fs.existsSync(loaded[name])) configurationError(name + ' ' + path.relative(loaded.projectRoot, loaded[name]) + ' does not exist')
+}
+
+// A path as the file system names it: a link spelled one way by the project root and another by a
+// resolved import must find the same file. A path that does not exist keeps its tail; a trailing
+// separator, which names a directory, is kept.
+const realLocations = new Map()
+function realpath(location) {
+  if (!realLocations.has(location)) {
+    const tail = []
+    let existing = location
+    let real = location
+    while (true) {
+      try {
+        real = path.join(fs.realpathSync(existing), ...tail.reverse())
+        break
+      } catch {
+        const parent = path.dirname(existing)
+        if (parent === existing) break
+        tail.push(path.basename(existing))
+        existing = parent
+      }
+    }
+    realLocations.set(location, real.endsWith(path.sep) || !location.endsWith(path.sep) ? real : real + path.sep)
+  }
+  return realLocations.get(location)
+}
+
+// Roots are real once, so every file the walk names and every target an import resolves to compare equal.
+const paths = { ...loaded, sourceRoot: realpath(loaded.sourceRoot), moduleRoot: realpath(loaded.moduleRoot), appRoot: realpath(loaded.appRoot) }
 const { appRoot, moduleRoot, sourceRoot } = paths
 
 const posixOf = (absolute) => relativeParts(sourceRoot, absolute)?.join('/') ?? absolute
+const compare = (left, right) => (left < right ? -1 : left > right ? 1 : 0)
 
-for (const [name, root] of [['moduleRoot', moduleRoot], ['appRoot', appRoot]]) {
-  if (!fs.existsSync(root)) configurationError(name + ' ' + posixOf(root) + ' does not exist')
+// The file a resolved path names, as the file system names it.
+function sourceTarget(candidate) {
+  const target = sourceFileAt(candidate)
+  return target && realpath(target)
 }
 
 const SOURCE_FILE = new RegExp('\\.(' + SOURCE_EXTENSIONS.join('|') + ')$')
 // Files Next.js reads by name; whatever else sits beside them in a segment is the route's own code.
 const CONVENTION_FILE = new RegExp(
-  '^(page|layout|template|loading|error|global-error|not-found|forbidden|unauthorized|default|route|middleware|' +
-    'opengraph-image|twitter-image|icon|apple-icon|sitemap|robots|manifest)\\.(' +
+  '^(page|layout|template|loading|error|global-error|global-not-found|not-found|forbidden|unauthorized|default|route|' +
+    '(opengraph-image|twitter-image|icon|apple-icon)\\d*|sitemap|robots|manifest)\\.(' +
     SOURCE_EXTENSIONS.join('|') +
     ')$'
 )
 const QUERY_HOOKS = new Set(['useQuery', 'useSuspenseQuery', 'useInfiniteQuery', 'useMutation'])
 const FETCH_OWNERS = new Set(['globalThis', 'window', 'self'])
 
-// Production source files of the app tree. A file of a development directory or with a
-// development suffix is not production, whatever it holds.
-function listSources(directory) {
+// Directories no walk enters: dependencies, build output, caches. The set is the one of
+// check-database-resources.mjs, which is its source of truth; `__tests__` is left out because a
+// development directory is walked, as the tests of a capability.
+const IGNORED_SOURCE_DIRECTORIES = new Set([
+  '.git',
+  '.cache',
+  '.next',
+  '.turbo',
+  '.vercel',
+  'coverage',
+  'dist',
+  'generated',
+  'node_modules',
+  'out',
+])
+const UNAMBIGUOUS_DEVELOPMENT_DIRECTORY = /^__.+__$/
+
+// An immediate child of moduleRoot is a capability, and a segment of a route is a route, whatever
+// the name: a capability or a route may be called `tests` or `out`. Inside a `_` folder a
+// route has no segments.
+function isRouteSegment(parent, name) {
+  const parts = relativeParts(appRoot, path.join(parent, name))
+  return parts !== null && parts.length > 0 && parts.every((part) => !part.startsWith('_'))
+}
+
+const isStructural = (parent, name) => parent === moduleRoot || isRouteSegment(parent, name)
+
+function isIgnoredDirectory(parent, name) {
+  if (name === 'node_modules' || name.startsWith('.')) return true
+  return IGNORED_SOURCE_DIRECTORIES.has(name) && !isStructural(parent, name)
+}
+
+// Only `__tests__`-like names are development directories everywhere; `tests`, `mocks` and
+// `fixtures` are development directories unless they name a capability or a route.
+function isDevelopmentDirectory(parent, name) {
+  if (!isDevelopmentArtifactDirectory(name)) return false
+  if (parent === moduleRoot) return false
+  return UNAMBIGUOUS_DEVELOPMENT_DIRECTORY.test(name) || !isRouteSegment(parent, name)
+}
+
+// Every source file of the source root, with whether it is development support: a file with a
+// development suffix, or one inside a development directory.
+function walk(directory, insideDevelopment = false) {
   return fs.readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const absolute = path.join(directory, entry.name)
-    if (entry.isDirectory()) return isDevelopmentArtifactDirectory(entry.name) ? [] : listSources(absolute)
-    return SOURCE_FILE.test(entry.name) && !isDevelopmentArtifactFile(entry.name) ? [absolute] : []
+    if (entry.isDirectory()) {
+      if (isIgnoredDirectory(directory, entry.name)) return []
+      return walk(absolute, insideDevelopment || isDevelopmentDirectory(directory, entry.name))
+    }
+    if (!SOURCE_FILE.test(entry.name)) return []
+    return [{ file: absolute, development: insideDevelopment || isDevelopmentArtifactFile(entry.name) }]
   })
 }
+
+const inventory = walk(sourceRoot)
+
+// Production source files under `root`. A file of a development directory or with a development
+// suffix is not production, whatever it holds.
+const listSources = (root) =>
+  inventory.filter(({ file, development }) => !development && relativeParts(root, file) !== null).map(({ file }) => file)
 
 // A route is the segment directory above the first _-prefixed folder; a file outside one belongs
 // to its own directory. Route groups and dynamic segments are part of the path.
@@ -117,63 +203,100 @@ function markersOf(parsed) {
 
 const lineCount = (text) => (text.length === 0 ? 0 : text.split('\n').length - (text.endsWith('\n') ? 1 : 0))
 
+const isGroup = (name) => /^\(.+\)$/.test(name)
+
+// The child subtree an importer sits in, below the route that owns the private code it reads: the
+// path down to the first segment that is a URL segment, since a route group is not one.
+function subtreeOf(below) {
+  const named = below.findIndex((name) => !isGroup(name))
+  return below.slice(0, named === -1 ? below.length : named + 1).join('/')
+}
+
 function routePrivateSection() {
   const sources = listSources(appRoot)
   const routes = new Map()
   const privateFiles = new Map()
+  const routeAt = (parts) => {
+    const key = parts.join('/')
+    if (!routes.has(key)) routes.set(key, { parts, files: [], lines: 0, markers: new Map(), convention: new Map() })
+    return routes.get(key)
+  }
+  const note = (markers, marker, hit) => {
+    if (!markers.has(marker)) markers.set(marker, new Map())
+    markers.get(marker).set(hit.text, hit)
+  }
   for (const file of sources) {
     const route = routeOf(file)
-    if (!route.private) continue
-    const key = route.parts.join('/')
-    if (!routes.has(key)) routes.set(key, { parts: route.parts, files: [], lines: 0, markers: new Map() })
-    const entry = routes.get(key)
+    const entry = routeAt(route.parts)
     const parsed = parse(file)
-    entry.files.push(file)
-    entry.lines += lineCount(parsed.text)
-    privateFiles.set(file, entry)
-    for (const marker of markersOf(parsed)) {
-      if (!entry.markers.has(marker)) entry.markers.set(marker, [])
-      entry.markers.get(marker).push(file)
+    if (route.private) {
+      entry.files.push(file)
+      entry.lines += lineCount(parsed.text)
+      privateFiles.set(realpath(file), entry)
+      for (const marker of markersOf(parsed)) note(entry.markers, marker, { text: posixOf(file) })
+    } else {
+      const found = markersOf(parsed)
+      if (found.size > 0) entry.convention.set(path.basename(file), found)
     }
   }
 
   // The primary marker: a file under another route's subtree reads this route's private code.
-  // Same route, ancestors and descendants are not another route. A specifier the resolver
-  // cannot settle names no file and marks nothing.
+  // Same route and ancestors are not another route. A descendant is the route's own subtree, unless
+  // two or more child subtrees read private code of their ancestor: that code is hoisted reuse.
+  // A specifier the resolver cannot settle names no file and marks nothing.
+  const readers = new Map()
   for (const importer of sources) {
     const from = routeOf(importer).parts
     const parsed = parse(importer)
     for (const edge of moduleEdges(parsed, { ...paths, importer })) {
       for (const resolved of resolveEdgeTargets(paths, importer, edge.specifier, edge)) {
         for (const candidate of resolved.ambiguous ?? (resolved.file ? [resolved.file] : [])) {
-          const target = sourceFileAt(candidate)
+          const target = sourceTarget(candidate)
           const owner = target && privateFiles.get(target)
-          if (!owner || related(from, owner.parts)) continue
-          if (!owner.markers.has('cross-route')) owner.markers.set('cross-route', [])
-          owner.markers.get('cross-route').push([target, importer])
+          if (!owner) continue
+          if (!related(from, owner.parts)) {
+            note(owner.markers, 'cross-route', { text: posixOf(target) + ' imported by ' + posixOf(importer) })
+          } else if (from.length > owner.parts.length) {
+            if (!readers.has(target)) readers.set(target, { owner, subtrees: new Map() })
+            const subtree = subtreeOf(from.slice(owner.parts.length))
+            const importers = readers.get(target).subtrees
+            if (!importers.has(subtree)) importers.set(subtree, new Set())
+            importers.get(subtree).add(posixOf(importer))
+          }
         }
       }
     }
   }
+  for (const [target, { owner, subtrees }] of readers) {
+    if (subtrees.size < 2) continue
+    const importers = [...subtrees.values()].flatMap((files) => [...files]).sort(compare)
+    note(owner.markers, 'hoisted', { text: posixOf(target) + ' imported by ' + importers.join(', ') })
+  }
 
-  const flagged = [...routes.values()].filter((route) => route.markers.size > 0)
+  const withPrivateCode = [...routes.values()].filter((route) => route.files.length > 0)
+  const withBehaviour = withPrivateCode.filter((route) => route.markers.size > 0)
+  const withConvention = [...routes.values()].filter((route) => route.convention.size > 0)
   const lines = []
-  for (const route of flagged.sort((left, right) => routeLabel(left.parts).localeCompare(routeLabel(right.parts)))) {
+  const flagged = [...routes.values()].filter((route) => route.markers.size > 0 || route.convention.size > 0)
+  for (const route of flagged.sort((left, right) => compare(routeLabel(left.parts), routeLabel(right.parts)))) {
     lines.push(
       routeLabel(route.parts) + ': ' + route.files.length + (route.files.length === 1 ? ' private file, ' : ' private files, ') + route.lines + ' lines'
     )
-    for (const [marker, hits] of route.markers) {
-      for (const hit of hits) {
-        lines.push(
-          Array.isArray(hit)
-            ? '  ' + marker + ': ' + posixOf(hit[0]) + ' imported by ' + posixOf(hit[1])
-            : '  ' + marker + ': ' + posixOf(hit)
-        )
-      }
+    for (const marker of [...route.markers.keys()].sort(compare)) {
+      for (const text of [...route.markers.get(marker).keys()].sort(compare)) lines.push('  ' + marker + ': ' + text)
+    }
+    if (route.convention.size > 0) {
+      const files = [...route.convention.entries()]
+        .sort(([left], [right]) => compare(left, right))
+        .map(([file, markers]) => file + ' (' + [...markers].sort(compare).join(', ') + ')')
+      lines.push('  in convention files: ' + files.join(', '))
     }
   }
-  if (flagged.length === 0) lines.push('no route-private behaviour (' + routes.size + ' routes with private code walked)')
-  else lines.push(flagged.length + ' of ' + routes.size + ' routes with private code carry behaviour')
+  if (withBehaviour.length === 0) lines.push('no route-private behaviour (' + withPrivateCode.length + ' routes with private code walked)')
+  else lines.push(withBehaviour.length + ' of ' + withPrivateCode.length + ' routes with private code carry behaviour')
+  if (withConvention.length > 0) {
+    lines.push(withConvention.length + (withConvention.length === 1 ? ' route carries' : ' routes carry') + ' markers in convention files')
+  }
   return lines
 }
 
@@ -230,6 +353,20 @@ function valueReads(start, promise = false) {
 // Every use of a namespace binding inside `scope`. Shadowing is not modelled: a second binding of
 // the same name in the scope is read as the namespace, which can only widen what is consumed.
 function namespaceReads(name, declaration, scope) {
+  if (reading.has(declaration)) return ALL
+  reading.add(declaration)
+  try {
+    return readsWithin(name, declaration, scope)
+  } finally {
+    reading.delete(declaration)
+  }
+}
+
+// Declarations whose reads are being worked out: a declaration met again while it is open refers
+// back to itself through other scopes, and what it reads cannot be bounded.
+const reading = new Set()
+
+function readsWithin(name, declaration, scope) {
   let reads = new Set()
   const visit = (node) => {
     if (reads === ALL) return
@@ -286,9 +423,11 @@ function importsOf(parsed) {
     }
     if (ts.isCallExpression(node) && node.arguments.length >= 1) {
       const callee = ts.skipOuterExpressions(node.expression)
-      if (callee.kind === ts.SyntaxKind.ImportKeyword) push(literal(node.arguments[0]), false, valueReads(node, true))
-      else if (ts.isIdentifier(callee) && callee.text === 'require' && node.arguments.length === 1) {
-        push(literal(node.arguments[0]), false, valueReads(node))
+      const loadsImport = callee.kind === ts.SyntaxKind.ImportKeyword
+      if (loadsImport || (ts.isIdentifier(callee) && callee.text === 'require' && node.arguments.length === 1)) {
+        const specifier = literal(node.arguments[0])
+        if (specifier === null) uses.push({ computed: { call: loadsImport ? 'import' : 'require', argument: node.arguments[0] } })
+        else push(specifier, false, loadsImport ? valueReads(node, true) : valueReads(node))
       }
     }
     ts.forEachChild(node, visit)
@@ -322,9 +461,9 @@ function exportsOf(file, seen = new Set()) {
       } else if (ts.isStringLiteralLike(statement.moduleSpecifier)) {
         const specifier = statement.moduleSpecifier.text
         const targets = resolveEdgeTargets(paths, file, specifier, { typeOnly: statement.isTypeOnly })
-        const target = targets.length === 1 && targets[0].file ? sourceFileAt(targets[0].file) : null
+        const target = targets.length === 1 && targets[0].file ? sourceTarget(targets[0].file) : null
         if (!target) {
-          unmeasured.push({ importer: file, specifier, reach: [] })
+          unmeasured.push({ importer: file, specifier, reach: [], prefix: null })
           continue
         }
         const inner = exportsOf(target, seen)
@@ -345,6 +484,24 @@ function exportsOf(file, seen = new Set()) {
 // the intended shape, not a finding.
 const ROUTED_INWARD = new Set(['actions', 'query-cache'])
 
+// What a computed `import()` or `require()` argument says before it varies: the text up to the
+// first part that is not a string literal, placed like a specifier. Null when nothing is fixed or
+// the prefix names a package, which no capability can be.
+function staticPrefix(argument, importer) {
+  let node = ts.skipOuterExpressions(argument)
+  while (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) node = ts.skipOuterExpressions(node.left)
+  const prefix = ts.isStringLiteralLike(node) ? node.text : ts.isTemplateExpression(node) ? node.head.text : ''
+  if (prefix === '') return null
+  const separator = prefix.endsWith('/') ? path.sep : ''
+  const alias = paths.importAliases.find(([name]) => prefix.startsWith(name))
+  if (prefix.startsWith('.')) return realpath(path.resolve(path.dirname(importer), prefix) + separator)
+  if (path.isAbsolute(prefix)) return realpath(path.resolve(prefix) + separator)
+  if (alias) return realpath(path.resolve(alias[1], prefix.slice(alias[0].length)) + separator)
+  return null
+}
+
+const describeComputed = ({ call, argument }) => call + '(' + argument.getText().replace(/\s+/g, ' ').slice(0, 60) + ')'
+
 function surfaceConsumptionSection() {
   const publicSurfaces = new Set(paths.contract.publicSurfaces)
   const capabilityOf = (file) => {
@@ -355,14 +512,14 @@ function surfaceConsumptionSection() {
   const unmeasured = []
   const surfaces = new Map()
   for (const directory of fs.readdirSync(moduleRoot, { withFileTypes: true })) {
-    if (!directory.isDirectory()) continue
+    if (!directory.isDirectory() || isIgnoredDirectory(moduleRoot, directory.name)) continue
     for (const entry of fs.readdirSync(path.join(moduleRoot, directory.name), { withFileTypes: true })) {
       const surface = entry.name.replace(SOURCE_FILE, '')
       if (!entry.isFile() || surface === entry.name || !publicSurfaces.has(surface) || isDevelopmentArtifactFile(entry.name)) continue
       const file = path.join(moduleRoot, directory.name, entry.name)
       const found = exportsOf(file)
       unmeasured.push(...found.unmeasured)
-      surfaces.set(file, { file, capability: directory.name, surface, names: found.names, outside: new Set(), own: new Set() })
+      surfaces.set(realpath(file), { file, capability: directory.name, surface, names: found.names, outside: new Set(), own: new Set() })
     }
   }
 
@@ -371,18 +528,22 @@ function surfaceConsumptionSection() {
   for (const importer of listSources(sourceRoot)) {
     const from = capabilityOf(importer)
     for (const use of importsOf(parse(importer))) {
+      if (use.computed) {
+        unmeasured.push({ importer, specifier: describeComputed(use.computed), reach: [], prefix: staticPrefix(use.computed.argument, importer) })
+        continue
+      }
       const targets = []
       const reach = []
       for (const resolved of resolveEdgeTargets(paths, importer, use.specifier, { typeOnly: use.typeOnly })) {
-        if (resolved.ambiguous) reach.push(...resolved.ambiguous)
+        if (resolved.ambiguous) reach.push(...resolved.ambiguous.map(realpath))
         else if (resolved.file) {
-          const target = sourceFileAt(resolved.file)
+          const target = sourceTarget(resolved.file)
           if (target) targets.push(target)
-          else reach.push(resolved.file)
+          else reach.push(realpath(resolved.file))
         }
       }
       if (reach.length > 0) {
-        unmeasured.push({ importer, specifier: use.specifier, reach })
+        unmeasured.push({ importer, specifier: use.specifier, reach, prefix: null })
         continue
       }
       for (const target of targets) {
@@ -394,17 +555,21 @@ function surfaceConsumptionSection() {
     }
   }
 
-  // A capability an unmeasured import could name is not judged: the import may be the consumer.
+  // A capability an unmeasured import could name is not judged: the import may be the consumer. A
+  // computed specifier could name it only through a fixed prefix that leads into it or towards it.
+  const reaches = (directory, { reach, prefix }) =>
+    reach.some((file) => relativeParts(directory, file)) ||
+    (prefix !== null && (relativeParts(directory, prefix) !== null || (directory + path.sep).startsWith(prefix)))
   const unjudged = new Set(
     [...surfaces.values()]
-      .filter(({ capability }) => unmeasured.some(({ reach }) => reach.some((file) => relativeParts(path.join(moduleRoot, capability), file))))
+      .filter(({ capability }) => unmeasured.some((entry) => reaches(path.join(moduleRoot, capability), entry)))
       .map(({ capability }) => capability)
   )
 
   const lines = []
-  const totals = { outside: 0, own: 0, unconsumed: 0 }
-  for (const surface of [...surfaces.values()].sort((left, right) => left.file.localeCompare(right.file))) {
-    const names = [...surface.names].sort()
+  const totals = { outside: 0, own: 0, routed: 0, unconsumed: 0 }
+  for (const surface of [...surfaces.values()].sort((left, right) => compare(left.file, right.file))) {
+    const names = [...surface.names].sort(compare)
     const outside = names.filter((name) => surface.outside.has(name))
     const own = names.filter((name) => !surface.outside.has(name) && surface.own.has(name))
     const unconsumed = names.filter((name) => !surface.outside.has(name) && !surface.own.has(name))
@@ -415,15 +580,23 @@ function surfaceConsumptionSection() {
       lines.push('  not measured: an unmeasured import could reach ' + surface.capability)
       continue
     }
-    if (own.length > 0 && !ROUTED_INWARD.has(surface.surface)) lines.push('  only by ' + surface.capability + ': ' + own.join(', '))
+    if (own.length > 0) {
+      const routed = ROUTED_INWARD.has(surface.surface)
+      lines.push('  ' + (routed ? 'routed inward: ' : 'only by ' + surface.capability + ': ') + own.join(', '))
+      totals[routed ? 'routed' : 'own'] += own.length
+    }
     if (unconsumed.length > 0) lines.push('  unconsumed: ' + unconsumed.join(', '))
-    totals.own += own.length
     totals.unconsumed += unconsumed.length
   }
   if (surfaces.size === 0) lines.push('no capability surfaces')
-  else lines.push(totals.outside + ' consumed outside, ' + totals.own + ' only by their capability, ' + totals.unconsumed + ' unconsumed (measured surfaces)')
+  else {
+    lines.push(
+      totals.outside + ' consumed outside, ' + totals.own + ' only by their capability, ' + totals.routed + ' routed inward, ' + totals.unconsumed + ' unconsumed (measured surfaces)'
+    )
+  }
   lines.push('unmeasured: ' + unmeasured.length + ' imports')
-  for (const { importer, specifier } of unmeasured.sort((left, right) => posixOf(left.importer).localeCompare(posixOf(right.importer)))) {
+  const key = ({ importer, specifier, reach }) => [posixOf(importer), specifier, ...reach.map(posixOf)].join('\0')
+  for (const { importer, specifier } of unmeasured.sort((left, right) => compare(key(left), key(right)))) {
     lines.push('  ' + posixOf(importer) + ': ' + specifier)
   }
   return lines

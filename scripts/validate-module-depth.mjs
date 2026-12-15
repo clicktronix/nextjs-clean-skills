@@ -11,20 +11,91 @@ const errors = []
 let cases = 0
 let errorRuns = 0
 
-const ruleFile = path.join(sandbox, 'rules', 'check-module-depth.mjs')
+let project = sandbox
+let appDirectory = 'src/app'
+const extraRoots = []
 
-function run(cwd = path.join(sandbox, 'src', 'modules', 'work-items')) {
-  return spawnSync(process.execPath, [ruleFile], { cwd, encoding: 'utf8' })
+const homeOf = () => (project === sandbox ? path.join(sandbox, 'src', 'modules', 'work-items') : project)
+
+function run(cwd = homeOf(), args = []) {
+  return spawnSync(process.execPath, [path.join(project, 'rules', 'check-module-depth.mjs'), ...args], { cwd, encoding: 'utf8' })
 }
 
 const outputOf = (result) => `${result.stdout}${result.stderr}`
 
 function write(relative, content) {
-  const absolute = path.join(sandbox, relative)
+  const absolute = path.join(project, relative)
   fs.mkdirSync(path.dirname(absolute), { recursive: true })
   fs.writeFileSync(absolute, content)
 }
-const remove = (relative) => fs.rmSync(path.join(sandbox, relative), { recursive: true, force: true })
+const remove = (relative) => fs.rmSync(path.join(project, relative), { recursive: true, force: true })
+
+function removeFile(relative) {
+  remove(relative)
+  for (let directory = path.dirname(path.join(project, relative)); directory !== project; directory = path.dirname(directory)) {
+    if (fs.readdirSync(directory).length > 0) break
+    fs.rmdirSync(directory)
+  }
+}
+
+function setupProject(directory, overrides, linkModules) {
+  fs.mkdirSync(path.join(directory, 'rules'), { recursive: true })
+  for (const script of ['contract-paths.mjs', 'contract-keys.mjs', 'check-module-depth.mjs']) {
+    fs.copyFileSync(path.join(root, 'rules', script), path.join(directory, 'rules', script))
+  }
+  fs.writeFileSync(
+    path.join(directory, 'rules', 'architecture-contract.json'),
+    JSON.stringify(
+      {
+        ...JSON.parse(fs.readFileSync(path.join(root, 'rules', 'architecture-contract.json'), 'utf8')),
+        purePackages: [],
+        runtimePackages: [],
+        providerPackages: [],
+        serverPackages: [],
+        channelSurfaces: [],
+        ...overrides.contract,
+      },
+      null,
+      2
+    ) + '\n'
+  )
+  fs.writeFileSync(path.join(directory, 'package.json'), '{"private":true,"type":"module"}\n')
+  fs.writeFileSync(
+    path.join(directory, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { jsx: 'preserve', baseUrl: '.', paths: { '@/*': [overrides.alias] } } }) + '\n'
+  )
+  linkModules(directory)
+}
+
+// The summary line must be the sum of the names the report printed.
+function checkSummary(label, output) {
+  const lines = output.split('\n').map((line) => line.trim())
+  const summary = lines.find((line) => /^\d+ consumed outside, /.test(line))
+  if (!summary) {
+    if (!output.includes('no capability surfaces')) errors.push(label + ': the consumption summary is missing, received ' + output.trim())
+    return
+  }
+  const form = /^(\d+) consumed outside, (\d+) only by their capability, (\d+) routed inward, (\d+) unconsumed \(measured surfaces\)$/
+  const parsed = form.exec(summary)
+  if (!parsed) {
+    errors.push(label + ': the summary has an unexpected form: ' + summary)
+    return
+  }
+  const printed = [0, 0, 0, 0]
+  const prefixes = [/^consumed outside: /, /^only by [^:]+: /, /^routed inward: /, /^unconsumed: /]
+  for (const line of lines) {
+    prefixes.forEach((prefix, index) => {
+      if (prefix.test(line)) printed[index] += line.replace(prefix, '').split(', ').length
+    })
+  }
+  ;['consumed outside', 'only by their capability', 'routed inward', 'unconsumed'].forEach((kind, index) => {
+    if (Number(parsed[index + 1]) !== printed[index]) {
+      errors.push(label + ': the summary counts ' + parsed[index + 1] + ' ' + kind + ' but ' + printed[index] + ' names are printed')
+    }
+  })
+}
+
+const positionOf = (output, text) => output.indexOf(text)
 
 // A surface's block of the consumption section: the indented lines under its header.
 function surfaceBlock(output, header) {
@@ -56,6 +127,7 @@ function checkSurfaces(label, output, surfaces) {
     const classes = [
       ['consumed outside', expected.outside ?? [], 'consumed outside'],
       ['only by ' + file.split('/')[1], expected.own ?? [], 'consumed only by its capability'],
+      ['routed inward', expected.routed ?? [], 'routed inward'],
       ['unconsumed', expected.unconsumed ?? [], 'unconsumed'],
     ]
     for (const [kind, names, said] of classes) {
@@ -72,10 +144,10 @@ function checkSurfaces(label, output, surfaces) {
 
 // Runs the report over the files of one case, then clears what it wrote for the next. `present` and
 // `absent` are fragments of the output; a route is flagged when its header line is printed.
-function expectReport(label, files, present, absent = [], surfaces = {}) {
+function expectReport(label, files, present, absent = [], surfaces = {}, options = {}) {
   cases += 1
   for (const [relative, content] of Object.entries(files)) write(relative, content)
-  const result = run()
+  const result = options.run ? options.run() : run()
   const output = outputOf(result)
   if (result.status !== 0) errors.push(label + ': expected exit 0, received ' + result.status + ' ' + output.trim())
   for (const text of present) {
@@ -85,10 +157,12 @@ function expectReport(label, files, present, absent = [], surfaces = {}) {
     if (output.includes(text)) errors.push(label + ': "' + text + '" must not be reported, received ' + output.trim())
   }
   checkSurfaces(label, output, surfaces)
+  checkSummary(label, output)
+  for (const message of options.extra?.(output) ?? []) errors.push(label + ': ' + message)
   for (const relative of Object.keys(files)) {
-    if (!relative.startsWith('src/app/')) remove(relative)
+    if (!relative.startsWith(appDirectory + '/')) removeFile(relative)
   }
-  remove('src/app')
+  remove(appDirectory)
 }
 
 const ROUTE = 'src/app/(shell)/'
@@ -98,36 +172,25 @@ try {
   if (!fs.existsSync(path.join(root, 'rules', 'check-module-depth.mjs'))) {
     errors.push('rules/check-module-depth.mjs does not exist')
   } else {
-    fs.mkdirSync(path.join(sandbox, 'rules'), { recursive: true })
-    fs.mkdirSync(path.join(sandbox, 'src', 'modules', 'work-items'), { recursive: true })
-    fs.symlinkSync(path.join(root, 'node_modules'), path.join(sandbox, 'node_modules'), 'dir')
-    for (const script of ['contract-paths.mjs', 'contract-keys.mjs', 'check-module-depth.mjs']) {
-      fs.copyFileSync(path.join(root, 'rules', script), path.join(sandbox, 'rules', script))
+    const header = fs.readFileSync(path.join(root, 'rules', 'check-module-depth.mjs'), 'utf8').split('\n').slice(0, 8).join(' ')
+    const referenced = /See (\S+\.md)/.exec(header.replace(/\s*\/\/\s*/g, ' '))?.[1]
+    if (!referenced || !fs.existsSync(path.join(root, 'plugins', 'nextjs-clean-skills', 'skills', referenced))) {
+      errors.push('the header of rules/check-module-depth.mjs must name an existing reference, received ' + referenced)
     }
-    fs.writeFileSync(
-      path.join(sandbox, 'rules', 'architecture-contract.json'),
-      JSON.stringify(
-        {
-          ...JSON.parse(fs.readFileSync(path.join(root, 'rules', 'architecture-contract.json'), 'utf8')),
+    fs.mkdirSync(path.join(sandbox, 'src', 'modules', 'work-items'), { recursive: true })
+    setupProject(
+      sandbox,
+      {
+        alias: 'src/*',
+        contract: {
           sourceRoot: 'src',
           moduleRoot: 'src/modules',
           appRoot: 'src/app',
           sharedRoot: 'src/shared',
           importAliases: { '@/': 'src/' },
-          purePackages: [],
-          runtimePackages: [],
-          providerPackages: [],
-          serverPackages: [],
-          channelSurfaces: [],
         },
-        null,
-        2
-      ) + '\n'
-    )
-    fs.writeFileSync(path.join(sandbox, 'package.json'), '{"private":true,"type":"module"}\n')
-    fs.writeFileSync(
-      path.join(sandbox, 'tsconfig.json'),
-      '{"compilerOptions":{"jsx":"preserve","baseUrl":".","paths":{"@/*":["src/*"]}}}\n'
+      },
+      (directory) => fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), 'dir')
     )
     write('src/modules/work-items/index.ts', 'export const workItems = []\n')
 
@@ -258,13 +321,44 @@ try {
       ['no route-private behaviour']
     )
     expectReport(
-      'convention files are not private code',
+      'convention files are not private code, their markers are reported on their own line',
       {
         [ROUTE + 'work/page.tsx']: "import { useQuery } from '@tanstack/react-query'\nexport default () => { useQuery({}); fetch('/x') }\n",
         [ROUTE + 'work/route.ts']: "export const GET = () => fetch('/x')\n",
         [ROUTE + 'work/layout.tsx']: "'use server'\nexport default () => null\n",
+        [ROUTE + 'work/[id]/page.tsx']: "export default () => { async function save() {\n  'use server'\n}\n  return save }\n",
+        [ROUTE + 'work/[id]/template.tsx']: "import { createContext } from 'react'\nexport const C = createContext(null)\nexport default () => null\n",
       },
-      ['no route-private behaviour']
+      [
+        'no route-private behaviour',
+        'app/(shell)/work: 0 private files, 0 lines',
+        '  in convention files: layout.tsx (use-server), page.tsx (fetch, query-hook), route.ts (fetch)',
+        'app/(shell)/work/[id]: 0 private files, 0 lines',
+        '  in convention files: page.tsx (use-server), template.tsx (provider)',
+        '2 routes carry markers in convention files',
+      ],
+      ['cross-route', 'hoisted']
+    )
+    expectReport(
+      'a route with private behaviour and convention markers prints both',
+      {
+        [ROUTE + 'work/_components/ctx.tsx']: "import { createContext } from 'react'\nexport const Ctx = createContext(null)\n",
+        [ROUTE + 'work/page.tsx']: "export default () => fetch('/x')\n",
+      },
+      ['app/(shell)/work: 1 private file, 2 lines', '  provider: app/(shell)/work/_components/ctx.tsx', '  in convention files: page.tsx (fetch)', '1 of 1 routes with private code carry behaviour']
+    )
+    expectReport(
+      'framework files by name are not private code',
+      {
+        [ROUTE + 'work/_components/ctx.tsx']: "import { createContext } from 'react'\nexport const Ctx = createContext(null)\n",
+        [ROUTE + 'work/middleware.ts']: 'export const middleware = 1\n',
+        [ROUTE + 'work/icon1.tsx']: 'export default () => null\n',
+        [ROUTE + 'work/apple-icon2.tsx']: 'export default () => null\n',
+        [ROUTE + 'work/opengraph-image3.tsx']: 'export default () => null\n',
+        [ROUTE + 'work/twitter-image4.tsx']: 'export default () => null\n',
+        [ROUTE + 'work/global-not-found.tsx']: 'export default () => null\n',
+      },
+      ['app/(shell)/work: 2 private files, ']
     )
     expectReport(
       'a route group and a dynamic segment are part of the path',
@@ -437,11 +531,11 @@ try {
           "import { save } from './actions'\nimport { keys } from './query-cache'\nexport const Ui = [save, keys]\n",
         [ROUTE + 'i/page.tsx']: "import { Ui } from '@/modules/work-items/ui'\nexport default () => Ui\n",
       },
-      [],
+      ['routed inward: save', ', 2 routed inward, '],
       [],
       {
-        'modules/work-items/actions.ts': { unconsumed: ['neverUsed'] },
-        'modules/work-items/query-cache.ts': {},
+        'modules/work-items/actions.ts': { routed: ['save'], unconsumed: ['neverUsed'] },
+        'modules/work-items/query-cache.ts': { routed: ['keys'] },
         'modules/work-items/ui.ts': { outside: ['Ui'] },
       }
     )
@@ -483,6 +577,239 @@ try {
       { [SERVER]: { unconsumed: ['E', 'I', 'K', 'b', 'default', 'fn', 'fromElsewhere', 'p', 'r', 'renamedLocal'] } }
     )
 
+
+    // Development-directory names are walked where they name a capability or a route.
+    expectReport(
+      'a capability named tests consumes outside',
+      {
+        [WORK + 'server.ts']: 'export const fromTests = 1\nexport const unusedT = 1\n',
+        'src/modules/tests/ui.ts': "import { fromTests } from '../work-items/server'\nexport const T = fromTests\n",
+        'src/modules/tests/helpers/__tests__/spec.ts': "import { unusedT } from '../../../work-items/server'\nexport const u = unusedT\n",
+        [ROUTE + 't/page.tsx']: 'export default () => null\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['fromTests'], unconsumed: ['unusedT'] } }
+    )
+    expectReport(
+      'a route named tests consumes outside and is walked for private code',
+      {
+        [WORK + 'server.ts']: 'export const fromRoute = 1\nexport const fromHelper = 1\nexport const fromPrivateTests = 1\n',
+        [ROUTE + 'tests/page.tsx']: 'import { fromRoute } from ' + alias + '\nexport default () => fromRoute\n',
+        [ROUTE + 'tests/_components/ctx.tsx']: "import { createContext } from 'react'\nexport const Ctx = createContext(null)\n",
+        [ROUTE + 'tests/_components/tests/helper.ts']: 'import { fromPrivateTests } from ' + alias + '\nexport const h = fromPrivateTests\n',
+        [ROUTE + '__tests__/page.tsx']: 'import { fromHelper } from ' + alias + '\nexport default () => fromHelper\n',
+      },
+      ['app/(shell)/tests: 1 private file, ', 'provider'],
+      [],
+      { [SERVER]: { outside: ['fromRoute'], unconsumed: ['fromHelper', 'fromPrivateTests'] } }
+    )
+
+    // A namespace that refers back to itself through other scopes is read as escaping, not forever.
+    expectReport(
+      'mutually referencing declarations in different scopes consume every name',
+      {
+        [WORK + 'server.ts']: 'export const cycleOne = 1\nexport const cycleTwo = 1\n',
+        [ROUTE + 'm/page.tsx']:
+          'import * as api from ' + alias + '\n' +
+          'const a = api\n' +
+          'function f() {\n  const b = a\n}\n' +
+          'function g() {\n  const a = b\n}\n' +
+          'export default () => [f, g]\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['cycleOne', 'cycleTwo'] } }
+    )
+
+    // A specifier that is not a string literal names no file; only a static prefix can point into moduleRoot.
+    expectReport(
+      'a non-literal import or require is unmeasured and reaches nothing',
+      {
+        [WORK + 'server.ts']: 'export const maybeA = 1\n',
+        'src/modules/billing/server.ts': 'export const billingUnused = 1\n',
+        [ROUTE + 'n/page.tsx']:
+          'export const load = (name: string) => import(name)\n' +
+          'export const locale = (lang: string) => import(`./locales/${lang}`)\n' +
+          "export const legacy = (name: string) => require('./x' + name)\n",
+      },
+      ['unmeasured: 3 imports', 'app/(shell)/n/page.tsx: import(name)', 'app/(shell)/n/page.tsx: require('],
+      ['not measured'],
+      { [SERVER]: { unconsumed: ['maybeA'] }, 'modules/billing/server.ts': { unconsumed: ['billingUnused'] } }
+    )
+    expectReport(
+      'a non-literal import with a static prefix inside moduleRoot leaves that capability unjudged',
+      {
+        [WORK + 'server.ts']: 'export const maybeB = 1\n',
+        'src/modules/billing/server.ts': 'export const billingStill = 1\n',
+        'src/modules/ledger/server.ts': 'export const ledgerStill = 1\n',
+        [ROUTE + 'o/page.tsx']:
+          'export const a = (name: string) => import(`@/modules/work-items/${name}`)\n' +
+          "export const b = (name: string) => require('../../../modules/ledger/' + name)\n",
+      },
+      ['unmeasured: 2 imports', 'not measured: an unmeasured import could reach work-items', 'not measured: an unmeasured import could reach ledger'],
+      [],
+      { [SERVER]: {}, 'modules/billing/server.ts': { unconsumed: ['billingStill'] }, 'modules/ledger/server.ts': {} }
+    )
+
+    // Output order is a function of the contents, not of the directory listing.
+    expectReport(
+      'unmeasured imports of one file and hits of one route print in a fixed order',
+      {
+        [ROUTE + 'p/page.tsx']: "import { z } from './zzz'\nimport { m } from './mmm'\nimport { a } from './aaa'\nexport default () => [z, m, a]\n",
+        [ROUTE + 'q/_components/b.tsx']: "export const b = () => fetch('/b')\n",
+        [ROUTE + 'q/_components/a.tsx']: "import { createContext } from 'react'\nexport const A = createContext(null)\nexport const a = () => fetch('/a')\n",
+        [ROUTE + 'q/_components/c.tsx']: "export const c = () => fetch('/c')\n",
+      },
+      [],
+      [],
+      {},
+      {
+        extra: (output) => {
+          const problems = []
+          const inOrder = (texts) => {
+            const at = texts.map((text) => positionOf(output, text))
+            if (at.some((index) => index === -1) || at.some((index, position) => position > 0 && index < at[position - 1])) {
+              problems.push('expected ' + texts.join(' before ') + ', received ' + output.trim())
+            }
+          }
+          inOrder(['p/page.tsx: ./aaa', 'p/page.tsx: ./mmm', 'p/page.tsx: ./zzz'])
+          inOrder(['  fetch: app/(shell)/q/_components/a.tsx', '  fetch: app/(shell)/q/_components/b.tsx', '  fetch: app/(shell)/q/_components/c.tsx', '  provider: '])
+          return problems
+        },
+      }
+    )
+
+    // Hoisted reuse: private code of an ancestor read by two or more child subtrees.
+    const chip = ROUTE + '_ui/chip.tsx'
+    expectReport(
+      'a group private folder read by two child routes is hoisted reuse',
+      {
+        [chip]: presentation,
+        [ROUTE + 'work/page.tsx']: "import { Card } from '../_ui/chip'\nexport default () => <Card />\n",
+        [ROUTE + 'other/page.tsx']: "import { Card } from '@/app/(shell)/_ui/chip'\nexport default () => <Card />\n",
+      },
+      [
+        'app/(shell): 1 private file, 3 lines',
+        '  hoisted: app/(shell)/_ui/chip.tsx imported by app/(shell)/other/page.tsx, app/(shell)/work/page.tsx',
+        '1 of 1 routes with private code carry behaviour',
+      ],
+      ['cross-route']
+    )
+    expectReport(
+      'a group private folder read by one child subtree is not flagged',
+      {
+        [chip]: presentation,
+        [ROUTE + 'work/page.tsx']: "import { Card } from '../_ui/chip'\nexport default () => <Card />\n",
+        [ROUTE + 'work/[id]/page.tsx']: "import { Card } from '../../_ui/chip'\nexport default () => <Card />\n",
+        [ROUTE + 'work/[id]/_components/detail.tsx']: "import { Card } from '../../../_ui/chip'\nexport const D = Card\n",
+        [ROUTE + 'layout.tsx']: "import { Card } from './_ui/chip'\nexport default () => <Card />\n",
+      },
+      ['no route-private behaviour'],
+      ['hoisted', 'cross-route']
+    )
+    expectReport(
+      'root private code read by two groups is hoisted reuse',
+      {
+        'src/app/_shared/chip.tsx': presentation,
+        'src/app/(shell)/work/page.tsx': "import { Card } from '../../_shared/chip'\nexport default () => <Card />\n",
+        'src/app/(marketing)/home/page.tsx': "import { Card } from '@/app/_shared/chip'\nexport default () => <Card />\n",
+      },
+      ['app: 1 private file, 3 lines', '  hoisted: app/_shared/chip.tsx imported by app/(marketing)/home/page.tsx, app/(shell)/work/page.tsx']
+    )
+    expectReport(
+      'route groups are not subtrees: two routes of one group still reuse root private code',
+      {
+        'src/app/_shared/chip.tsx': presentation,
+        'src/app/(shell)/work/page.tsx': "import { Card } from '../../_shared/chip'\nexport default () => <Card />\n",
+        'src/app/(shell)/other/page.tsx': "import { Card } from '../../_shared/chip'\nexport default () => <Card />\n",
+      },
+      ['app: 1 private file, 3 lines', '  hoisted: app/_shared/chip.tsx imported by app/(shell)/other/page.tsx, app/(shell)/work/page.tsx']
+    )
+    expectReport(
+      'root private code read by the root layout and one group is not flagged',
+      {
+        'src/app/_shared/chip.tsx': presentation,
+        'src/app/layout.tsx': "import { Card } from './_shared/chip'\nexport default () => <Card />\n",
+        'src/app/(shell)/work/page.tsx': "import { Card } from '../../_shared/chip'\nexport default () => <Card />\n",
+      },
+      ['no route-private behaviour'],
+      ['hoisted']
+    )
+
+    // A symlinked project root: the walk and the resolved targets name the same files.
+    const linkParent = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'module-depth-link-')))
+    extraRoots.push(linkParent)
+    fs.symlinkSync(sandbox, path.join(linkParent, 'linked'), 'dir')
+    expectReport(
+      'a symlinked project root',
+      {
+        [WORK + 'server.ts']: 'export const viaLink = 1\nexport const unusedLink = 1\n',
+        [ROUTE + 'r/page.tsx']: 'import { viaLink } from ' + alias + "\nimport { other } from '../../../modules/work-items/server'\nexport default () => [viaLink, other]\n",
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['viaLink'], unconsumed: ['unusedLink'] } },
+      { run: () => run(linkParent, [path.join(linkParent, 'linked')]) }
+    )
+
+    fs.symlinkSync(path.join(sandbox, 'src', 'modules', 'work-items'), path.join(sandbox, 'src', 'shortcut'), 'dir')
+    expectReport(
+      'a target reached through a symlinked directory is the file it links to',
+      {
+        [WORK + 'server.ts']: 'export const viaShortcut = 1\nexport const unusedShortcut = 1\n',
+        [ROUTE + 's/page.tsx']: "import { viaShortcut } from '@/shortcut/server'\nexport default () => viaShortcut\n",
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['viaShortcut'], unconsumed: ['unusedShortcut'] } }
+    )
+    fs.rmSync(path.join(sandbox, 'src', 'shortcut'))
+
+    // sourceRoot "." walks the project: dependencies, build output and dot-directories are not consumers.
+    const dotRoot = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'module-depth-dot-')))
+    extraRoots.push(dotRoot)
+    project = dotRoot
+    appDirectory = 'app'
+    setupProject(
+      dotRoot,
+      { alias: './*', contract: { sourceRoot: '.', moduleRoot: 'modules', appRoot: 'app', sharedRoot: 'shared', importAliases: { '@/': './' } } },
+      (directory) => {
+        fs.mkdirSync(path.join(directory, 'node_modules'))
+        fs.symlinkSync(path.join(root, 'node_modules', 'typescript'), path.join(directory, 'node_modules', 'typescript'), 'dir')
+      }
+    )
+    const dotSurface = "export const real = 1\nexport const fromPackage = 1\nexport const fromNext = 1\nexport const fromDist = 1\nexport const fromCoverage = 1\nexport const fromGit = 1\n"
+    expectReport(
+      'sourceRoot "." skips node_modules, build output and dot-directories',
+      {
+        'modules/work-items/server.ts': dotSurface,
+        'node_modules/pkg/index.js': "import { fromPackage } from '@/modules/work-items/server'\nimport './nope'\nexport const p = fromPackage\n",
+        '.next/server/page.js': "import { fromNext } from '@/modules/work-items/server'\nimport './nope'\nexport const n = fromNext\n",
+        'dist/bundle.ts': "import { fromDist } from '@/modules/work-items/server'\nimport './nope'\nexport const d = fromDist\n",
+        'coverage/report.ts': "import { fromCoverage } from '@/modules/work-items/server'\nimport './nope'\nexport const c = fromCoverage\n",
+        '.git/hook.ts': "import { fromGit } from '@/modules/work-items/server'\nimport './nope'\nexport const g = fromGit\n",
+        'app/page.tsx': "import { real } from '@/modules/work-items/server'\nexport default () => real\n",
+      },
+      [],
+      ['node_modules/pkg', '.next/server', 'dist/bundle', 'coverage/report', '.git/hook'],
+      { 'modules/work-items/server.ts': { outside: ['real'], unconsumed: ['fromPackage', 'fromNext', 'fromDist', 'fromCoverage', 'fromGit'] } }
+    )
+    expectReport(
+      'a capability and a route named like build output are walked',
+      {
+        'modules/dist/server.ts': "export const distName = 1\n",
+        'modules/work-items/server.ts': "export const real = 1\nexport const fromOut = 1\n",
+        'app/out/page.tsx': "import { fromOut } from '@/modules/work-items/server'\nexport default () => fromOut\n",
+        'modules/dist/ui.ts': "import { real } from '../work-items/server'\nexport const D = real\n",
+      },
+      [],
+      [],
+      { 'modules/work-items/server.ts': { outside: ['fromOut', 'real'] }, 'modules/dist/server.ts': { unconsumed: ['distName'] } }
+    )
+    project = sandbox
+    appDirectory = 'src/app'
+
     // A walk over nothing is not a pass.
     const noApp = run()
     errorRuns += 1
@@ -505,7 +832,7 @@ try {
     }
   }
 } finally {
-  fs.rmSync(sandbox, { recursive: true, force: true })
+  for (const directory of [sandbox, ...extraRoots]) fs.rmSync(directory, { recursive: true, force: true })
 }
 
 fail(errors)
