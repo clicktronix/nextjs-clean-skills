@@ -182,9 +182,16 @@ function markersOf(parsed) {
       if (statement.expression.text === 'use server') found.add('use-server')
     }
   }
+  // A name imported under another spelling is matched by the name it was imported as.
+  const importedAs = new Map()
+  for (const statement of parsed.statements) {
+    const bindings = ts.isImportDeclaration(statement) && statement.importClause?.namedBindings
+    if (!bindings || !ts.isNamedImports(bindings)) continue
+    for (const element of bindings.elements) importedAs.set(element.name.text, (element.propertyName ?? element.name).text)
+  }
   const calleeName = (callee) => {
     const bare = ts.skipOuterExpressions(callee)
-    if (ts.isIdentifier(bare)) return { name: bare.text, owner: null }
+    if (ts.isIdentifier(bare)) return { name: importedAs.get(bare.text) ?? bare.text, owner: null }
     if (ts.isPropertyAccessExpression(bare)) {
       const owner = ts.skipOuterExpressions(bare.expression)
       return { name: bare.name.text, owner: ts.isIdentifier(owner) ? owner.text : undefined }

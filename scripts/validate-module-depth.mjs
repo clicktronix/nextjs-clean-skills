@@ -276,6 +276,18 @@ try {
       ['cross-route']
     )
     expectReport(
+      'an aliased provider or query hook is still a marker, and a marker name bound to something else is not',
+      {
+        [ROUTE + 'work/_components/aliased.tsx']:
+          "import { createContext as make } from 'react'\nimport { useQuery as useData } from '@tanstack/react-query'\n" +
+          'export const Ctx = make(null)\nexport const useItems = () => useData({})\n',
+        [ROUTE + 'plain/_components/renamed.tsx']:
+          "import { helper as useQuery, other as createContext } from './helpers'\nexport const a = () => [useQuery(), createContext()]\n",
+      },
+      ['app/(shell)/work', 'provider: app/(shell)/work/_components/aliased.tsx', 'query-hook: app/(shell)/work/_components/aliased.tsx'],
+      ['app/(shell)/plain:']
+    )
+    expectReport(
       'namespaced provider',
       { [ROUTE + 'work/_components/ctx.tsx']: "import * as React from 'react'\nexport const Ctx = React.createContext(null)\n" },
       ['provider']
