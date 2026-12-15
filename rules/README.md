@@ -140,7 +140,7 @@ It prints two sections. Line counts are context; no count is a threshold.
   own capability are not flagged, because the contract routes them inward.
 
 An import the resolver cannot settle is printed on the `unmeasured` line, and a capability it could
-reach is marked `not measured` instead of judged: such an import never makes a name unconsumed.
+reach is marked `not measured` instead of judged: such an import never makes a name unconsumed. Code outside `sourceRoot` is not a consumer, because the contract lets nothing there import a source file: a `job.ts` whose worker entry lives outside the source root reads as unconsumed, and the fix is to move that entry under it.
 Findings exit 0; a missing contract, `moduleRoot` or `appRoot` exits 2. The report is advice, not
 an acceptance gate: review ownership and the public contract before moving anything
 ([Route-Private Code](../docs/architecture-contract.md#route-private-code)).

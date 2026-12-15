@@ -141,10 +141,10 @@ Full details are in
 
 ## Agent Evaluation
 
-The focused inventory contains 21 `designing-architecture` scenarios:
+The focused inventory contains 23 `designing-architecture` scenarios:
 
 - 5 contain recorded baseline observations;
-- 16 remain RED hypotheses;
+- 18 remain RED hypotheses;
 
 Those counts describe the reference-level inventory, not the comparative release matrix below.
 
@@ -207,3 +207,21 @@ one-model, one-framing result is targeted evidence rather than a new release gat
 - Agent evaluations measure responses under a fixed scenario/model/framing matrix, not long-term
   maintainability.
 - The template migration is complete. Product migrations still require separate, product-owned PRs.
+
+## Depth Of Capabilities
+
+Measured on 2026-12-15 on one production adopter of release 4.8.0, private like the products above.
+Its 23 capabilities held about 137 000 production lines; route-private code held about 95 600 more.
+793 of its 918 capability test files imported private files of their capability, and 19 crossed only
+root surfaces.
+
+`rules/check-module-depth.mjs` on the same commit reported 10 of 44 routes with private code
+carrying behaviour (providers, query hooks, `fetch`; no cross-route import, which the adopter's own
+lint forbids) and sorted 1 728 surface names into 1 409 consumed outside, 195 consumed only by their
+capability and 124 unconsumed, with no unmeasured import. A spread sample of 10 unconsumed names and
+5 flagged routes, checked by hand against the source, held no false positive. Three of the ten were
+imported only by tests, and one was published twice under two surfaces.
+
+This motivates the route-private rule, the consumption report and interface tests as the lock. It does
+not show that moving route-private behaviour or narrowing surfaces improves the adopter; no such change
+was measured.

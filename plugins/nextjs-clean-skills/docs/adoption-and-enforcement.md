@@ -84,6 +84,11 @@ Review and focused tests still decide:
 
 Do not add a syntactic proxy merely to claim these properties are linted.
 
+Two advisory reports give evidence for some of these without gating anything and sit outside the
+enforcement floor: `rules/check-module-cohesion.mjs` for directory shape and
+`rules/check-module-depth.mjs` for route-private behaviour and surface consumption. Both exit 0 with
+findings ([`rules/README.md`](../rules/README.md)).
+
 ## Boundary Violations
 
 Do not escape a failed boundary with a deep relative import, barrel, re-export chain, duplicated
