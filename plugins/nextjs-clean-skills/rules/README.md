@@ -17,7 +17,7 @@ try to infer business meaning from path names.
 | `check-dependency-classification.mjs` | exhaustive direct dependency classification |
 | `check-database-resources.mjs` | literal Supabase table/function ownership |
 | `check-module-cohesion.mjs` | advisory directory observations under capabilities and shared roots; not an enforcement gate |
-| `check-module-depth.mjs` | advisory report of route-private behaviour and surface consumption; not an enforcement gate |
+| `check-module-depth.mjs` | advisory report of route-private behaviour, surface consumption and test coupling; not an enforcement gate |
 
 `generatedRoot` is optional; leave it out and the rule is inert.
 
@@ -127,22 +127,38 @@ For the depth report, run separately:
 node rules/check-module-depth.mjs
 ```
 
-It prints two sections. Line counts are context; no count is a threshold.
+It prints three sections. Line counts are context; no count is a threshold.
 
 - `route-private behaviour` walks every `_`-prefixed folder under `appRoot` and every non-convention
   file of a route segment. A route is listed when another route's subtree imports its private code
   (the primary marker, which no lint rule sees), or when that code calls `createContext`,
   `useQuery`, `useSuspenseQuery`, `useInfiniteQuery`, `useMutation` or `fetch`, or holds
-  `'use server'` in a prologue or a function body.
+  `'use server'` in a prologue or a function body. Private code of an ancestor route (a root or
+  group `_` folder) imported by two or more distinct child subtrees is marked `hoisted`: it is reuse
+  kept above the routes. The same call markers inside convention files (`page.tsx`, `layout.tsx`,
+  `route.ts`) are printed on an `in convention files` line of their own. A `@slot` segment and an
+  intercepting segment (`(.)`, `(..)`, `(...)`) each count as a separate route.
 - `surface consumption` sorts every name a capability's root surface exports as consumed outside
   (by `app/**`, another capability or a root file such as `proxy.ts`), consumed only by the
   capability itself, or unconsumed. Named and type-only imports, re-exports, `import()` read by
   name, `typeof import('…').X` and namespace imports count; test, story, mock and fixture files and
   files outside `sourceRoot` do not. Names of `actions.ts` and `query-cache.ts` consumed only by their
-  own capability are not flagged, because the contract routes them inward.
+  own capability are not flagged, because the contract routes them inward; they are printed as a
+  `routed inward` count. Those two surfaces are the built-in `ROUTED_INWARD` names, not a contract key.
+- `test coupling` (advisory) counts, per capability, the test files that cross only root surfaces
+  and those that import private files of their capability, and names the latter. A test file outside
+  every capability is not counted. A high share of private importers means internal refactors will
+  rewrite tests; it is a prompt to read
+  [Testing By Capability Surface](../skills/designing-architecture/references/quality/testing-by-capability.md#the-lock-and-disposable-tests),
+  not a threshold.
 
 An import the resolver cannot settle is printed on the `unmeasured` line, and a capability it could
-reach is marked `not measured` instead of judged: such an import never makes a name unconsumed. Code outside `sourceRoot` is not a consumer, because the contract lets nothing there import a source file: a `job.ts` whose worker entry lives outside the source root reads as unconsumed, and the fix is to move that entry under it.
+reach is marked `not measured` instead of judged: such an import never makes a name unconsumed.
+
+Code outside `sourceRoot` is not a consumer, because the contract lets nothing there import a source
+file: a `job.ts` whose worker entry lives outside the source root reads as unconsumed, and the fix is
+to move that entry under it.
+
 Findings exit 0; a missing contract, `moduleRoot` or `appRoot` exits 2. The report is advice, not
 an acceptance gate: review ownership and the public contract before moving anything
 ([Route-Private Code](../docs/architecture-contract.md#route-private-code)).

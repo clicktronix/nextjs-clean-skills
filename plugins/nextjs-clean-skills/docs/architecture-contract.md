@@ -106,12 +106,14 @@ the resulting ownership boundary; they cannot discover that boundary.
 
 Route-private code is every `_`-prefixed folder under `app/**` and every non-convention file of a
 route segment. It owns nothing that survives a redesign of the route. State, providers, mutations,
-data reads, server actions and code another route imports belong to a capability, which the routes
-import through its surface; layout, page-only presentation and framework glue stay.
+data reads and server actions belong to a capability, which the routes import through its surface;
+layout, page-only presentation and framework glue stay. Reuse follows [rule 18](#dependency-direction):
+private code an ancestor route keeps for two or more child subtrees is reuse too (hoisted).
 
 This is a review-only decision. `rules/check-module-depth.mjs` is evidence: it lists the routes whose
 private code another route imports, or holds a context provider, a TanStack Query hook, `fetch` or
-`'use server'`. No path rule can tell glue from behaviour, and size never decides it.
+`'use server'`, and reports the same markers in convention files (`page.tsx`, `layout.tsx`) on a line
+of their own. No path rule can tell glue from behaviour, and size never decides it.
 
 ## Optional Internal Segments
 
@@ -578,7 +580,9 @@ separately named factory that takes the reason. The type stops a look-alike writ
 a cast or `Object.assign`, so the constructors also freeze the identity and remember the ones
 they issued, and a trusted `server.ts` checks that the identity it was handed is one of them. It
 therefore received it from a channel, and the callers of those constructors are every place trust
-enters.
+enters. A test takes one from a development artifact named as such, for example
+`shared/server/request-identity.fixture.ts`, that calls the reason-taking factory; production never
+imports it, and no other minting helper is exported.
 
 Demote shared code when consumers diverge or one capability becomes the natural owner. Broad
 `utils`, `services`, or migration buckets are invalid.
