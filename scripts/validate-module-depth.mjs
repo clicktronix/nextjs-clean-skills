@@ -475,6 +475,57 @@ try {
       }
     )
     expectReport(
+      'a namespace or a dynamic import forwarded by an export or an assignment consumes every name',
+      {
+        'src/modules/billing/server.ts': 'export const fwdOne = 1\nexport const fwdTwo = 1\n',
+        'src/modules/ledger/server.ts': 'export const asgOne = 1\nexport const asgTwo = 1\n',
+        'src/modules/orders/server.ts': 'export const lazyOne = 1\nexport const lazyTwo = 1\n',
+        [ROUTE + 'e2/page.tsx']:
+          "import * as billing from '@/modules/billing/server'\nexport const forwarded = billing\n" +
+          "import * as ledger from '@/modules/ledger/server'\nlet current: unknown\ncurrent = ledger\nexport const read = () => current\n" +
+          "export const lazy = import('@/modules/orders/server')\n",
+      },
+      [],
+      [],
+      {
+        'modules/billing/server.ts': { outside: ['fwdOne', 'fwdTwo'] },
+        'modules/ledger/server.ts': { outside: ['asgOne', 'asgTwo'] },
+        'modules/orders/server.ts': { outside: ['lazyOne', 'lazyTwo'] },
+      }
+    )
+    expectReport(
+      'a name read in another scope under the same binding name is not a read of the namespace',
+      {
+        [WORK + 'server.ts']: 'export const nsUsed = 1\nexport const nsUnused = 1\nexport const awaitedUsed = 1\nexport const awaitedUnused = 1\n',
+        [ROUTE + 'e3/page.tsx']:
+          'import * as api from ' + alias + '\n' +
+          'export const a = api.nsUsed\n' +
+          'export function b(api: { nsUnused: number }) {\n  return api.nsUnused\n}\n' +
+          'export async function c() {\n  const mod = await import(' + alias + ')\n  return mod.awaitedUsed\n}\n' +
+          'export function d(mod: { awaitedUnused: number }) {\n  return mod.awaitedUnused\n}\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['awaitedUsed', 'nsUsed'], unconsumed: ['awaitedUnused', 'nsUnused'] } }
+    )
+    expectReport(
+      'a dynamic import held in a local promise is read through its await and then',
+      {
+        [WORK + 'server.ts']: 'export const deferUsed = 1\nexport const deferThen = 1\nexport const deferUnused = 1\nexport default 1\n',
+        [ROUTE + 'e4/page.tsx']:
+          'export async function load() {\n' +
+          '  const p = import(' + alias + ')\n' +
+          '  const { deferUsed } = await p\n' +
+          '  const q = import(' + alias + ')\n' +
+          '  const thenUsed = q.then((m) => m.deferThen)\n' +
+          '  return [deferUsed, thenUsed]\n' +
+          '}\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['deferThen', 'deferUsed'], unconsumed: ['default', 'deferUnused'] } }
+    )
+    expectReport(
       'another capability and a source-root file consume outside',
       {
         [WORK + 'server.ts']: 'export const fromBilling = 1\nexport const fromProxy = 1\nexport const unusedF = 1\n',
@@ -605,9 +656,9 @@ try {
       { [SERVER]: { outside: ['fromRoute'], unconsumed: ['fromHelper', 'fromPrivateTests'] } }
     )
 
-    // A namespace that refers back to itself through other scopes is read as escaping, not forever.
+    // A namespace bound to locals that nothing reads is read by nothing, and a chain of bindings ends.
     expectReport(
-      'mutually referencing declarations in different scopes consume every name',
+      'a namespace bound to locals that are never read consumes nothing',
       {
         [WORK + 'server.ts']: 'export const cycleOne = 1\nexport const cycleTwo = 1\n',
         [ROUTE + 'm/page.tsx']:
@@ -619,7 +670,7 @@ try {
       },
       [],
       [],
-      { [SERVER]: { outside: ['cycleOne', 'cycleTwo'] } }
+      { [SERVER]: { unconsumed: ['cycleOne', 'cycleTwo'] } }
     )
 
     // A specifier that is not a string literal names no file; only a static prefix can point into moduleRoot.

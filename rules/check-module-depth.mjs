@@ -322,8 +322,36 @@ function patternReads(pattern) {
   return names
 }
 
+// One checker per file, over that file alone: it binds the names of the file and resolves nothing
+// else, so two identifiers are one binding exactly when TypeScript's own scoping says so.
+const checkers = new WeakMap()
+function checkerOf(sourceFile) {
+  if (!checkers.has(sourceFile)) {
+    const host = {
+      getSourceFile: (name) => (name === sourceFile.fileName ? sourceFile : undefined),
+      getDefaultLibFileName: () => 'lib.d.ts',
+      writeFile() {},
+      getCurrentDirectory: () => path.dirname(sourceFile.fileName),
+      getCanonicalFileName: (name) => name,
+      useCaseSensitiveFileNames: () => true,
+      getNewLine: () => '\n',
+      fileExists: (name) => name === sourceFile.fileName,
+      readFile: () => undefined,
+    }
+    const options = { noLib: true, noResolve: true, types: [], allowJs: true }
+    checkers.set(sourceFile, ts.createProgram({ rootNames: [sourceFile.fileName], options, host }).getTypeChecker())
+  }
+  return checkers.get(sourceFile)
+}
+
+const isExportedVariable = (declaration) =>
+  ts.isVariableDeclarationList(declaration.parent) &&
+  ts.isVariableStatement(declaration.parent.parent) &&
+  exportModifier(declaration.parent.parent, ts.SyntaxKind.ExportKeyword)
+
 // What a value that stands for a loaded module is read for: the names, or ALL once it escapes
-// (passed on, spread, returned, stored). `promise` marks the bare result of `import()`.
+// (passed on, spread, returned, stored, assigned, exported). `promise` marks the bare result of
+// `import()`, which is read through `await`, `.then()` or a local it is bound to.
 function valueReads(start, promise = false) {
   const node = outermost(start)
   const parent = node.parent
@@ -336,7 +364,11 @@ function valueReads(start, promise = false) {
     if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return ALL
     const [parameter] = callback.parameters
     if (!parameter) return new Set()
-    return ts.isIdentifier(parameter.name) ? namespaceReads(parameter.name.text, parameter.name, callback) : patternReads(parameter.name)
+    return ts.isIdentifier(parameter.name) ? bindingReads(parameter.name, callback) : patternReads(parameter.name)
+  }
+  const bound = ts.isVariableDeclaration(parent) && parent.initializer && outermost(parent.initializer) === node
+  if (bound && ts.isIdentifier(parent.name) && !isExportedVariable(parent)) {
+    return bindingReads(parent.name, node.getSourceFile(), promise)
   }
   if (promise) return ALL
   if (ts.isElementAccessExpression(parent) && parent.expression === node) {
@@ -344,44 +376,45 @@ function valueReads(start, promise = false) {
     return ts.isStringLiteralLike(key) ? new Set([key.text]) : ALL
   }
   if (ts.isQualifiedName(parent) && parent.left === node) return new Set([parent.right.text])
-  if (ts.isVariableDeclaration(parent) && parent.initializer && outermost(parent.initializer) === node) {
-    return ts.isIdentifier(parent.name) ? namespaceReads(parent.name.text, parent.name, node.getSourceFile()) : patternReads(parent.name)
-  }
+  if (bound && !ts.isIdentifier(parent.name) && !isExportedVariable(parent)) return patternReads(parent.name)
   return ALL
 }
 
-// Every use of a namespace binding inside `scope`. Shadowing is not modelled: a second binding of
-// the same name in the scope is read as the namespace, which can only widen what is consumed.
-function namespaceReads(name, declaration, scope) {
+// Declarations whose reads are being worked out: a declaration met again while it is open refers
+// back to itself, and what it reads cannot be bounded.
+const reading = new Set()
+
+// Every use of the binding `declaration` names, found inside `scope`: an identifier is a use only
+// when it resolves to the same binding, so a parameter or a local of the same name in another
+// scope, and a property of that name, are not. `promise` marks a binding that holds the bare
+// result of `import()`.
+function bindingReads(declaration, scope, promise = false) {
   if (reading.has(declaration)) return ALL
   reading.add(declaration)
   try {
-    return readsWithin(name, declaration, scope)
+    const checker = checkerOf(declaration.getSourceFile())
+    const symbol = checker.getSymbolAtLocation(declaration)
+    const refersTo = (node) =>
+      (ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node)) === symbol
+    let reads = new Set()
+    const visit = (node) => {
+      if (reads === ALL) return
+      if (ts.isIdentifier(node) && node.text === declaration.text && node !== declaration && refersTo(node)) {
+        const parent = node.parent
+        if (ts.isShorthandPropertyAssignment(parent)) reads = ALL
+        else if (ts.isExportSpecifier(parent)) {
+          if (!parent.parent.parent.moduleSpecifier && (parent.propertyName ?? parent.name) === node) reads = ALL
+        } else reads = union(reads, valueReads(node, promise))
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(scope)
+    return reads
   } finally {
     reading.delete(declaration)
   }
-}
-
-// Declarations whose reads are being worked out: a declaration met again while it is open refers
-// back to itself through other scopes, and what it reads cannot be bounded.
-const reading = new Set()
-
-function readsWithin(name, declaration, scope) {
-  let reads = new Set()
-  const visit = (node) => {
-    if (reads === ALL) return
-    if (ts.isIdentifier(node) && node.text === name && node !== declaration) {
-      const parent = node.parent
-      if (ts.isShorthandPropertyAssignment(parent) || (ts.isExportSpecifier(parent) && (parent.propertyName ?? parent.name) === node)) {
-        if (!(ts.isExportSpecifier(parent) && parent.parent.parent.moduleSpecifier)) reads = ALL
-      } else if (parent.name !== node && parent.right !== node && parent.propertyName !== node) {
-        reads = union(reads, valueReads(node))
-      }
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(scope)
-  return reads
 }
 
 // Every import form of a file with the names it reads: a name, a type, a re-export, a namespace,
@@ -401,7 +434,7 @@ function importsOf(parsed) {
       const bindings = clause.namedBindings
       let reads = new Set(clause.name ? ['default'] : [])
       let typeOnly = clause.isTypeOnly
-      if (bindings && ts.isNamespaceImport(bindings)) reads = union(reads, namespaceReads(bindings.name.text, bindings.name, parsed))
+      if (bindings && ts.isNamespaceImport(bindings)) reads = union(reads, bindingReads(bindings.name, parsed))
       else if (bindings) {
         reads = union(reads, new Set(bindings.elements.map((element) => (element.propertyName ?? element.name).text)))
         typeOnly ||= !clause.name && bindings.elements.length > 0 && bindings.elements.every((element) => element.isTypeOnly)
@@ -414,7 +447,7 @@ function importsOf(parsed) {
       push(literal(node.moduleSpecifier), node.isTypeOnly, reads)
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
-      push(literal(node.moduleReference.expression), node.isTypeOnly, namespaceReads(node.name.text, node.name, parsed))
+      push(literal(node.moduleReference.expression), node.isTypeOnly, bindingReads(node.name, parsed))
     }
     if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
       let leftmost = node.qualifier
