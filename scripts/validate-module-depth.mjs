@@ -575,6 +575,19 @@ try {
       }
     )
     expectReport(
+      'a declaration beside a JavaScript surface is the same surface',
+      {
+        [WORK + 'server.js']: 'export const jsValue = 1\nexport const jsUnused = 1\n',
+        [WORK + 'server.d.ts']: 'export declare const jsValue: number\nexport declare const jsUnused: number\nexport type DeclType = string\n',
+        [ROUTE + 'e8/page.tsx']:
+          'import type { DeclType } from ' + alias + '\nimport { jsValue } from ' + alias + '\nexport default () => [jsValue] as unknown as DeclType\n',
+        [WORK + 'server.test.ts']: "import type { DeclType } from './server'\nexport type T = DeclType\n",
+      },
+      ['modules/work-items: 1 test file, 1 through surfaces, 0 domain, 0 private'],
+      ['imports private files', 'server.d.ts'],
+      { 'modules/work-items/server.js': { outside: ['DeclType', 'jsValue'], unconsumed: ['jsUnused'] } }
+    )
+    expectReport(
       'another capability and a source-root file consume outside',
       {
         [WORK + 'server.ts']: 'export const fromBilling = 1\nexport const fromProxy = 1\nexport const unusedF = 1\n',

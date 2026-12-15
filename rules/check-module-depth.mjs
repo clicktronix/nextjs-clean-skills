@@ -74,6 +74,11 @@ function sourceTarget(candidate) {
 }
 
 const SOURCE_FILE = new RegExp('\\.(' + SOURCE_EXTENSIONS.join('|') + ')$')
+// A declaration beside a JavaScript file names the same surface: `server.d.ts` is `server`, as in
+// eslint-boundaries.mjs. Only a real declaration suffix does; `server.d.js` is a file called `server.d`.
+const DECLARATION_FILE = /\.d\.[cm]?ts$/
+const surfaceNameOf = (fileName) =>
+  DECLARATION_FILE.test(fileName) ? fileName.replace(DECLARATION_FILE, '') : SOURCE_FILE.test(fileName) ? fileName.replace(SOURCE_FILE, '') : null
 // Files Next.js reads by name; whatever else sits beside them in a segment is the route's own code.
 const CONVENTION_FILE = new RegExp(
   '^(page|layout|template|loading|error|global-error|global-not-found|not-found|forbidden|unauthorized|default|route|' +
@@ -570,16 +575,27 @@ function surfaceConsumptionSection() {
   }
 
   const unmeasured = []
+  // A surface is the files of a capability root that carry its name, a declaration with them; every
+  // file leads to the one entry, which is named after the file that holds the implementation.
   const surfaces = new Map()
+  const entries = []
   for (const directory of fs.readdirSync(moduleRoot, { withFileTypes: true })) {
     if (!directory.isDirectory() || isIgnoredDirectory(moduleRoot, directory.name)) continue
+    const named = new Map()
     for (const entry of fs.readdirSync(path.join(moduleRoot, directory.name), { withFileTypes: true })) {
-      const surface = entry.name.replace(SOURCE_FILE, '')
-      if (!entry.isFile() || surface === entry.name || !publicSurfaces.has(surface) || isDevelopmentArtifactFile(entry.name)) continue
-      const file = path.join(moduleRoot, directory.name, entry.name)
-      const found = exportsOf(file)
-      unmeasured.push(...found.unmeasured)
-      surfaces.set(realpath(file), { file, capability: directory.name, surface, names: found.names, outside: new Set(), own: new Set() })
+      const surface = surfaceNameOf(entry.name)
+      if (!entry.isFile() || !publicSurfaces.has(surface) || isDevelopmentArtifactFile(entry.name)) continue
+      named.set(surface, [...(named.get(surface) ?? []), path.join(moduleRoot, directory.name, entry.name)])
+    }
+    for (const [surface, files] of named) {
+      const entry = { file: files.sort(compare).find((file) => !DECLARATION_FILE.test(file)) ?? files[0], capability: directory.name, surface, names: new Set(), outside: new Set(), own: new Set() }
+      for (const file of files) {
+        const found = exportsOf(file)
+        unmeasured.push(...found.unmeasured)
+        for (const name of found.names) entry.names.add(name)
+        surfaces.set(realpath(file), entry)
+      }
+      entries.push(entry)
     }
   }
 
@@ -622,14 +638,14 @@ function surfaceConsumptionSection() {
     reach.some((file) => relativeParts(directory, file)) ||
     prefixes.some((prefix) => relativeParts(directory, prefix) !== null || (directory + path.sep).startsWith(prefix))
   const unjudged = new Set(
-    [...surfaces.values()]
+    entries
       .filter(({ capability }) => unmeasured.some((entry) => reaches(path.join(moduleRoot, capability), entry)))
       .map(({ capability }) => capability)
   )
 
   const lines = []
   const totals = { outside: 0, own: 0, routed: 0, unconsumed: 0 }
-  for (const surface of [...surfaces.values()].sort((left, right) => compare(left.file, right.file))) {
+  for (const surface of entries.sort((left, right) => compare(left.file, right.file))) {
     const names = [...surface.names].sort(compare)
     const outside = names.filter((name) => surface.outside.has(name))
     const own = names.filter((name) => !surface.outside.has(name) && surface.own.has(name))
@@ -649,7 +665,7 @@ function surfaceConsumptionSection() {
     if (unconsumed.length > 0) lines.push('  unconsumed: ' + unconsumed.join(', '))
     totals.unconsumed += unconsumed.length
   }
-  if (surfaces.size === 0) lines.push('no capability surfaces')
+  if (entries.length === 0) lines.push('no capability surfaces')
   else {
     lines.push(
       totals.outside + ' consumed outside, ' + totals.own + ' only by their capability, ' + totals.routed + ' routed inward, ' + totals.unconsumed + ' unconsumed (measured surfaces)'
@@ -690,7 +706,7 @@ function testCouplingSection() {
           const target = sourceTarget(candidate)
           const parts = target && relativeParts(directory, target)
           if (!parts || parts.length === 0) continue
-          const rootSurface = parts.length === 1 && publicSurfaces.has(parts[0].replace(SOURCE_FILE, ''))
+          const rootSurface = parts.length === 1 && publicSurfaces.has(surfaceNameOf(parts[0]))
           const development = isDevelopmentArtifactFile(parts.at(-1)) || parts.slice(0, -1).some(isDevelopmentArtifactDirectory)
           if (!rootSurface && !development) found.add(parts.join('/'))
         }
