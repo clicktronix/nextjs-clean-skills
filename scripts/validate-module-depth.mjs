@@ -26,9 +26,53 @@ function write(relative, content) {
 }
 const remove = (relative) => fs.rmSync(path.join(sandbox, relative), { recursive: true, force: true })
 
-// Runs the report over the files of one case, then clears the app tree for the next. `present` and
+// A surface's block of the consumption section: the indented lines under its header.
+function surfaceBlock(output, header) {
+  const lines = output.split('\n')
+  const start = lines.findIndex((line) => line.startsWith(header + ':'))
+  if (start === -1) return null
+  const block = []
+  for (const line of lines.slice(start + 1)) {
+    if (!line.startsWith('  ')) break
+    block.push(line.trim())
+  }
+  return block
+}
+
+const listedNames = (block, kind) => {
+  const line = block.find((entry) => entry.startsWith(kind + ': '))
+  return line ? line.slice(kind.length + 2).split(', ') : []
+}
+
+// `surfaces` maps a surface file (relative to src) to the names it must report in each class; a
+// class not given must be empty, so a name landing in the wrong class fails as well.
+function checkSurfaces(label, output, surfaces) {
+  for (const [file, expected] of Object.entries(surfaces)) {
+    const block = surfaceBlock(output, file)
+    if (!block) {
+      errors.push(label + ': ' + file + ' is not in the consumption report, received ' + output.trim())
+      continue
+    }
+    const classes = [
+      ['consumed outside', expected.outside ?? [], 'consumed outside'],
+      ['only by ' + file.split('/')[1], expected.own ?? [], 'consumed only by its capability'],
+      ['unconsumed', expected.unconsumed ?? [], 'unconsumed'],
+    ]
+    for (const [kind, names, said] of classes) {
+      const actual = listedNames(block, kind)
+      for (const name of names) {
+        if (!actual.includes(name)) errors.push(label + ': ' + name + ' was not reported as ' + said + ' in ' + file + ', received ' + block.join(' | '))
+      }
+      for (const name of actual) {
+        if (!names.includes(name)) errors.push(label + ': ' + name + ' was reported as ' + said + ' in ' + file + ', expected not')
+      }
+    }
+  }
+}
+
+// Runs the report over the files of one case, then clears what it wrote for the next. `present` and
 // `absent` are fragments of the output; a route is flagged when its header line is printed.
-function expectReport(label, files, present, absent = []) {
+function expectReport(label, files, present, absent = [], surfaces = {}) {
   cases += 1
   for (const [relative, content] of Object.entries(files)) write(relative, content)
   const result = run()
@@ -39,6 +83,10 @@ function expectReport(label, files, present, absent = []) {
   }
   for (const text of absent) {
     if (output.includes(text)) errors.push(label + ': "' + text + '" must not be reported, received ' + output.trim())
+  }
+  checkSurfaces(label, output, surfaces)
+  for (const relative of Object.keys(files)) {
+    if (!relative.startsWith('src/app/')) remove(relative)
   }
   remove('src/app')
 }
@@ -234,6 +282,205 @@ try {
         [ROUTE + 'work/_components/card.test.tsx']: 'export const a = 1\n'.repeat(40),
       },
       ['app/(shell)/work: 2 private files, 5 lines']
+    )
+
+    // Surface consumption. Every case writes its own surface files, and the names say how each is read.
+    const WORK = 'src/modules/work-items/'
+    const SERVER = 'modules/work-items/server.ts'
+    const alias = "'@/modules/work-items/server'"
+    const relative = "'../../../modules/work-items/server'"
+    expectReport(
+      'import forms by alias',
+      {
+        [WORK + 'server.ts']:
+          'export const named = 1\nexport type TypeOnly = string\nexport type Inline = number\nexport const renamed = 2\n' +
+          'export const GET = () => null\nexport const unused = 3\nexport default function Def() {}\n',
+        [ROUTE + 'a/page.tsx']:
+          'import Def, { named, type Inline, renamed as other } from ' + alias + '\n' +
+          'import type { TypeOnly } from ' + alias + '\n' +
+          'export default () => [Def, named, other] as unknown as [Inline, TypeOnly]\n',
+        [ROUTE + 'a/route.ts']: 'export { GET } from ' + alias + '\n',
+      },
+      ['== surface consumption =='],
+      [],
+      { [SERVER]: { outside: ['GET', 'Inline', 'TypeOnly', 'default', 'named', 'renamed'], unconsumed: ['unused'] } }
+    )
+    expectReport(
+      'import forms by relative path',
+      {
+        [WORK + 'server.ts']:
+          'export const rel = 1\nexport type RelType = string\nexport const GET = 1\nexport const lazyRel = 1\nexport const unusedRel = 1\n',
+        [ROUTE + 'b/page.tsx']:
+          'import { rel } from ' + relative + '\n' +
+          'import type { RelType } from ' + relative + '\n' +
+          'export { GET } from ' + relative + '\n' +
+          'export const load = () => import(' + relative + ').then((m) => m.lazyRel)\n' +
+          'export default () => [rel] as unknown as [RelType]\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['GET', 'RelType', 'lazyRel', 'rel'], unconsumed: ['unusedRel'] } }
+    )
+    expectReport(
+      'dynamic imports read by name',
+      {
+        [WORK + 'server.ts']:
+          'export const dynDestructured = 1\nexport const dynRenamed = 1\nexport const dynThen = 1\nexport const dynThenPattern = 1\n' +
+          'export const dynMember = 1\nexport const dynElement = 1\nexport const dynTypeof = 1\nexport const unusedDyn = 1\n',
+        [ROUTE + 'c/page.tsx']:
+          'export async function load() {\n' +
+          '  const { dynDestructured, dynRenamed: renamed } = await import(' + alias + ')\n' +
+          '  const viaThen = await import(' + alias + ').then((m) => m.dynThen)\n' +
+          '  const viaPattern = await import(' + alias + ').then(({ dynThenPattern }) => dynThenPattern)\n' +
+          '  const member = (await import(' + alias + ')).dynMember\n' +
+          "  const element = (await import(" + alias + "))['dynElement']\n" +
+          '  return [dynDestructured, renamed, viaThen, viaPattern, member, element]\n' +
+          '}\n' +
+          'export type Shape = typeof import(' + alias + ').dynTypeof\n',
+      },
+      [],
+      [],
+      {
+        [SERVER]: {
+          outside: ['dynDestructured', 'dynElement', 'dynMember', 'dynRenamed', 'dynThen', 'dynThenPattern', 'dynTypeof'],
+          unconsumed: ['unusedDyn'],
+        },
+      }
+    )
+    expectReport(
+      'a namespace read as members consumes only those',
+      {
+        [WORK + 'server.ts']:
+          'export const nsA = 1\nexport const nsB = () => 1\nexport const nsC = 1\nexport type NsType = string\nexport const unusedNs = 1\n',
+        [ROUTE + 'd/page.tsx']:
+          'import * as ns from ' + alias + '\n' +
+          "export const used = [ns.nsA, ns.nsB(), ns['nsC']]\n" +
+          'export type T = ns.NsType\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['NsType', 'nsA', 'nsB', 'nsC'], unconsumed: ['unusedNs'] } }
+    )
+    expectReport(
+      'an escaping namespace or an unreadable dynamic import consumes every name',
+      {
+        [WORK + 'server.ts']: 'export const lazyOne = 1\nexport const lazyTwo = 1\n',
+        'src/modules/billing/server.ts': 'export const awaitedOne = 1\nexport const awaitedTwo = 1\n',
+        'src/modules/ledger/server.ts': 'export const spreadOne = 1\nexport const spreadTwo = 1\n',
+        [ROUTE + 'e/page.tsx']:
+          'export const load = () => import(' + alias + ')\n' +
+          "export async function use() {\n  const mod = await import('@/modules/billing/server')\n  console.log(mod)\n}\n" +
+          "import * as ledger from '@/modules/ledger/server'\nexport const all = { ...ledger }\n",
+      },
+      [],
+      [],
+      {
+        [SERVER]: { outside: ['lazyOne', 'lazyTwo'] },
+        'modules/billing/server.ts': { outside: ['awaitedOne', 'awaitedTwo'] },
+        'modules/ledger/server.ts': { outside: ['spreadOne', 'spreadTwo'] },
+      }
+    )
+    expectReport(
+      'another capability and a source-root file consume outside',
+      {
+        [WORK + 'server.ts']: 'export const fromBilling = 1\nexport const fromProxy = 1\nexport const unusedF = 1\n',
+        'src/modules/billing/server.ts': "import { fromBilling } from '../work-items/server'\nexport const billingThing = 1\n",
+        'src/proxy.ts':
+          "import { fromProxy } from '@/modules/work-items/server'\nimport { billingThing } from '@/modules/billing/server'\nexport default () => [fromProxy, billingThing]\n",
+        [ROUTE + 'f/page.tsx']: 'export default () => null\n',
+      },
+      [],
+      [],
+      {
+        [SERVER]: { outside: ['fromBilling', 'fromProxy'], unconsumed: ['unusedF'] },
+        'modules/billing/server.ts': { outside: ['billingThing'] },
+      }
+    )
+    expectReport(
+      'a name imported only by a test',
+      {
+        [WORK + 'server.ts']: 'export const testOnly = 1\nexport const real = 1\n',
+        [ROUTE + 'g/page.tsx']: 'import { real } from ' + alias + '\nexport default () => real\n',
+        [ROUTE + 'g/page.test.tsx']: 'import { testOnly } from ' + alias + '\nexport const t = testOnly\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['real'], unconsumed: ['testOnly'] } }
+    )
+    expectReport(
+      'story, mock, test-directory and out-of-source importers are not consumers',
+      {
+        [WORK + 'server.ts']:
+          'export const storyOnly = 1\nexport const mockOnly = 1\nexport const dirOnly = 1\nexport const outsideRoot = 1\nexport const ownTested = 1\nexport const ownOnly = 1\n',
+        [ROUTE + 'h/card.stories.tsx']: 'import { storyOnly } from ' + alias + '\nexport const s = storyOnly\n',
+        [ROUTE + 'h/card.mock.ts']: 'import { mockOnly } from ' + alias + '\nexport const m = mockOnly\n',
+        [ROUTE + 'h/__tests__/x.ts']: 'import { dirOnly } from ' + alias + '\nexport const d = dirOnly\n',
+        'e2e/spec.ts': "import { outsideRoot } from '../src/modules/work-items/server'\nexport const o = outsideRoot\n",
+        [WORK + 'server.test.ts']: "import { ownTested } from './server'\nexport const t = ownTested\n",
+        [WORK + 'client.ts']: "import { ownOnly } from './server'\nexport const c = ownOnly\n",
+        [WORK + 'helpers.ts']: 'export const helper = 1\n',
+        [WORK + 'lib/server.ts']: 'export const nested = 1\n',
+      },
+      [],
+      ['modules/work-items/helpers.ts', 'modules/work-items/lib/server.ts'],
+      {
+        [SERVER]: { own: ['ownOnly'], unconsumed: ['dirOnly', 'mockOnly', 'outsideRoot', 'ownTested', 'storyOnly'] },
+        'modules/work-items/client.ts': { unconsumed: ['c'] },
+      }
+    )
+    expectReport(
+      'actions.ts and query-cache.ts names used only inside the capability are not flagged',
+      {
+        [WORK + 'actions.ts']: 'export async function save() {}\nexport const neverUsed = 1\n',
+        [WORK + 'query-cache.ts']: 'export const keys = 1\n',
+        [WORK + 'ui.ts']:
+          "import { save } from './actions'\nimport { keys } from './query-cache'\nexport const Ui = [save, keys]\n",
+        [ROUTE + 'i/page.tsx']: "import { Ui } from '@/modules/work-items/ui'\nexport default () => Ui\n",
+      },
+      [],
+      [],
+      {
+        'modules/work-items/actions.ts': { unconsumed: ['neverUsed'] },
+        'modules/work-items/query-cache.ts': {},
+        'modules/work-items/ui.ts': { outside: ['Ui'] },
+      }
+    )
+    expectReport(
+      'an unresolvable import is unmeasured and leaves its target unflagged',
+      {
+        [WORK + 'server.ts']: 'export const maybe = 1\n',
+        'src/modules/billing/server.ts': 'export const billingUnused = 1\n',
+        [ROUTE + 'j/page.tsx']:
+          "import { maybe } from '@/modules/work-items/missing'\nimport { zzz } from './nope'\nexport default () => [maybe, zzz]\n",
+      },
+      ['unmeasured: 2 imports', "app/(shell)/j/page.tsx: @/modules/work-items/missing", "app/(shell)/j/page.tsx: ./nope", 'not measured'],
+      [],
+      { [SERVER]: {}, 'modules/billing/server.ts': { unconsumed: ['billingUnused'] } }
+    )
+    expectReport(
+      'export * expands a resolvable target and counts a package target as unmeasured',
+      {
+        [WORK + 'server.ts']: "export * from './names'\nexport * from 'typescript'\nexport const direct = 1\n",
+        [WORK + 'names.ts']: 'export const starred = 1\nexport default 1\n',
+        [ROUTE + 'k/page.tsx']: 'import { starred } from ' + alias + '\nexport default () => starred\n',
+      },
+      ['unmeasured: 1 imports', 'modules/work-items/server.ts: typescript'],
+      [],
+      { [SERVER]: { outside: ['starred'], unconsumed: ['direct'] } }
+    )
+    expectReport(
+      'export forms name the surface',
+      {
+        [WORK + 'server.ts']:
+          'const a = 1\nconst b = 2\nconst obj = { p: 1, q: 2 }\nexport { a as renamedLocal, b }\n' +
+          "export { x as fromElsewhere } from './helpers'\nexport function fn() {}\nexport class K {}\nexport enum E { A }\n" +
+          'export interface I {}\nexport const { p, q: r } = obj\nexport default function () {}\n',
+        [WORK + 'helpers.ts']: 'export const x = 1\n',
+        [ROUTE + 'l/page.tsx']: 'export default () => null\n',
+      },
+      [],
+      [],
+      { [SERVER]: { unconsumed: ['E', 'I', 'K', 'b', 'default', 'fn', 'fromElsewhere', 'p', 'r', 'renamedLocal'] } }
     )
 
     // A walk over nothing is not a pass.
