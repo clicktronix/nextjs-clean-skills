@@ -811,15 +811,17 @@ try {
     appDirectory = 'src/app'
 
 
-    // Test coupling: per capability, test files that cross only root surfaces and test files that import private files.
+    // Test coupling: per capability, test files through root surfaces, domain tests and test files that import other private files.
     expectReport(
-      'test files that import only root surfaces, and those that import private files',
+      'test files through surfaces, domain tests, and those that import other private files',
       {
         [WORK + 'server.ts']: 'export const a = 1\n',
         [WORK + 'ui.ts']: 'export type U = string\n',
         [WORK + 'actions.ts']: 'export const save = 1\n',
         [WORK + 'lib/helper.ts']: 'export const helper = 1\n',
         [WORK + 'lib/shape.ts']: 'export type Shape = string\n',
+        [WORK + 'domain/rules.ts']: 'export const rule = 1\n',
+        [WORK + 'server/load.ts']: 'export const load = 1\n',
         'src/modules/billing/server.ts': 'export const b = 1\n',
         'src/modules/billing/lib/secret.ts': 'export const secret = 1\n',
         [WORK + 'server.test.ts']: "import { a } from './server'\nimport { b } from '@/modules/billing/server'\nexport const t = [a, b]\n",
@@ -831,6 +833,10 @@ try {
         [WORK + '__tests__/by-alias.test.ts']:
           "import type { Shape } from '@/modules/work-items/lib/shape'\nimport { secret } from '@/modules/billing/lib/secret'\nexport type X = [Shape, typeof secret]\n",
         [WORK + 'tests/flow.ts']: "import { helper } from '../lib/helper'\nexport const f = helper\n",
+        [WORK + 'domain/rules.test.ts']: "import { rule } from './rules'\nexport const r = rule\n",
+        [WORK + '__tests__/domain-surface.test.ts']: "import { a } from '../server'\nimport { rule } from '../domain/rules'\nexport const ds = [a, rule]\n",
+        [WORK + '__tests__/domain-private.test.ts']: "import { rule } from '../domain/rules'\nimport { helper } from '../lib/helper'\nexport const dp = [rule, helper]\n",
+        [WORK + 'server/load.test.ts']: "import { a } from '../server'\nimport { load } from './load'\nexport const l = [a, load]\n",
         'src/modules/billing/server.test.ts': "import { b } from './server'\nexport const bt = b\n",
         'src/modules/billing/lib/secret.test.ts': "import { secret } from './secret'\nexport const st = secret\n",
         [ROUTE + 'x/page.tsx']: 'export default () => null\n',
@@ -839,20 +845,25 @@ try {
       },
       [
         '== test coupling ==',
-        'modules/work-items: 8 test files, 4 import only root surfaces, 4 import private files',
+        'modules/work-items: 12 test files, 4 through surfaces, 2 domain, 6 private',
         '  imports private files: modules/work-items/__tests__/by-alias.test.ts (lib/shape.ts)',
+        '  imports private files: modules/work-items/__tests__/domain-private.test.ts (lib/helper.ts)',
         '  imports private files: modules/work-items/actions.test.ts (lib/helper.ts)',
         '  imports private files: modules/work-items/lib/helper.test.ts (lib/helper.ts)',
+        '  imports private files: modules/work-items/server/load.test.ts (server/load.ts)',
         '  imports private files: modules/work-items/tests/flow.ts (lib/helper.ts)',
-        'modules/billing: 2 test files, 1 import only root surfaces, 1 import private files',
+        'modules/billing: 2 test files, 1 through surfaces, 0 domain, 1 private',
         '  imports private files: modules/billing/lib/secret.test.ts (lib/secret.ts)',
-        '10 test files: 5 import only root surfaces, 5 import private files',
+        '14 test files: 5 through surfaces, 2 domain, 7 private',
       ],
       [
         'imports private files: modules/work-items/server.test.ts',
         'imports private files: modules/work-items/ui.test.tsx',
         'imports private files: modules/work-items/__tests__/mixed.ts',
         'imports private files: modules/work-items/__tests__/support.ts',
+        'imports private files: modules/work-items/domain/rules.test.ts',
+        'imports private files: modules/work-items/__tests__/domain-surface.test.ts',
+        'domain/rules.ts',
         'imports private files: modules/billing/server.test.ts',
         'page.test.tsx (',
         'thing.test.ts (',
@@ -864,7 +875,7 @@ try {
         [WORK + 'server.ts']: 'export const a = 1\n',
         [ROUTE + 'y/page.tsx']: 'export default () => null\n',
       },
-      ['modules/work-items: 0 test files, 0 import only root surfaces, 0 import private files', '0 test files: 0 import only root surfaces, 0 import private files']
+      ['modules/work-items: 0 test files, 0 through surfaces, 0 domain, 0 private', '0 test files: 0 through surfaces, 0 domain, 0 private']
     )
     // A walk over nothing is not a pass.
     const noApp = run()
