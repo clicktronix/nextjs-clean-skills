@@ -576,7 +576,9 @@ separately named factory that takes the reason. The type stops a look-alike writ
 a cast or `Object.assign`, so the constructors also freeze the identity and remember the ones
 they issued, and a trusted `server.ts` checks that the identity it was handed is one of them. It
 therefore received it from a channel, and the callers of those constructors are every place trust
-enters.
+enters. A test takes one from a development artifact named as such, for example
+`shared/server/request-identity.fixture.ts`, that calls the reason-taking factory; production never
+imports it, and no other minting helper is exported.
 
 Demote shared code when consumers diverge or one capability becomes the natural owner. Broad
 `utils`, `services`, or migration buckets are invalid.

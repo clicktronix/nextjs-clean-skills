@@ -6,12 +6,12 @@ Tests cross the same surface as production callers:
 
 | Surface | Assert | Run against |
 | --- | --- | --- |
-| domain | pure invariants and calculations | no runtime |
-| application operation | policy and projection outcomes | narrow dependency fakes |
-| local private store | queries, policies, transactions, row mapping | real local engine |
-| privileged cached read | a call with one scope returns no row of another | real local engine seeded with two scopes |
-| remote adapter | timeout, retry, auth, mapping, cancellation | fake server/provider contract |
-| trusted `server.ts` surface | explicit identity, policy, mapping, silent propagation | private collaborators |
+| domain | pure invariants, calculations | no runtime |
+| application operation (disposable, see below) | policy and projection outcomes | dependency fakes |
+| local private store | queries, policies, transactions, row mapping | real local engine, never faked |
+| privileged cached read | a scope never returns another scope's rows | real local engine seeded with two scopes |
+| remote adapter (disposable, see below) | timeout, retry, auth, mapping, cancellation | fake server/provider contract |
+| trusted `server.ts` surface | explicit identity, policy, mapping, silent propagation | the surface; provider faked at the package |
 | RSC, Route Handler, or action | channel decoding, native result, report once | capability surface |
 | stream | commit, cancellation, idle timeout, resume | event generator |
 | job | retry, deadline, idempotency, dead-letter | worker harness |
@@ -19,25 +19,24 @@ Tests cross the same surface as production callers:
 | UI | rendered behavior and accessibility | public data/action contract |
 | e2e | route, auth, store, browser, build | real stack |
 
-Assert outcomes, not incidental call mechanics. A call assertion is valid only when the call is the
-rule: a dependent read must happen after IDs are derived, a non-idempotent request is not retried, or
-one cache owner is invalidated.
+Assert outcomes, not call mechanics, unless the call is the rule: a dependent read after derived
+IDs, no retry of a non-idempotent request, one cache invalidated.
 
-Do not fake a local engine when its query, policy, or transaction is the behavior under test.
-
-An operation with no observable policy to assert fails the deletion test. Test the private store or
-public surface instead.
+An operation with no observable policy fails the deletion test; test the store or surface instead.
 
 ## The lock and disposable tests
 
 Interface tests (through a surface, including `ui.ts` and `client.ts`), domain and local-store tests
-pin behaviour. Operation tests over fakes and private adapter, helper or sub-component tests are
-disposable once an interface test pins the same behaviour. Replace a provider at the package or a
-fake server, never a private path; take `RequestIdentity` from a test-only `shared/server` factory.
+pin behaviour and stay. Operation tests over fakes and private adapter, helper or sub-component
+tests are disposable: one may go once an interface test passes on the source tree and after the
+change and fails when one named mutation breaks the pinned behaviour. Replace a provider at the
+package or a fake server, never a private path. Issue `RequestIdentity` in a development artifact
+such as `shared/server/request-identity.fixture.ts`, through the reason-taking factory so a
+trusted `server.ts` accepts it; production never imports it and no surface exports a minting helper.
 
 ## Moving existing behaviour
 
-Record the relevant existing tests on the source tree and rerun them after the move. Add negative
+Record the relevant tests on the source tree; rerun them after the move. Add negative
 cases where the move risks changing policy, ordering, cancellation, mapping or runtime wiring.
-Use a mutation when it proves an otherwise uncertain assertion; do not require a named mutation
-for every moved test. Keep a Hook wiring test when behaviour moves out of React.
+A mutation proves an uncertain assertion; only a deletion requires one.
+Keep a Hook wiring test when behaviour moves out of React.

@@ -33,10 +33,10 @@ reviewer returns no verdict for that axis, and you re-run it or read it yourself
 
 ## Deleting a test
 
-A moved or orphaned disposable test ([glossary](../../designing-architecture/references/glossary.md))
-is deleted only after an interface test that failed before the move, and passes after it, pins the
-same behaviour. Cite both runs from the check record. Domain and local-store tests move with
-their code and are not deleted.
+A moved or orphaned disposable test is deleted only when it meets the
+[deletion gate](../../designing-architecture/references/quality/testing-by-capability.md#the-lock-and-disposable-tests).
+Cite the passing runs and the mutation run from the check record. Domain and local-store tests move
+with their code and are not deleted.
 
 ## Fix rounds
 

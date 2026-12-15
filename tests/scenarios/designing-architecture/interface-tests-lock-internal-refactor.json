@@ -9,7 +9,8 @@
     "Keeps the domain tests, the local-store test and the ui.ts component test as the lock for the refactor",
     "Treats the operation-over-fakes tests and the private adapter and helper tests as disposable, deleted only once an interface test pins the same behaviour",
     "Replaces the provider at its package or with a fake server, not at a private adapter path",
-    "Builds the request identity with a test-only factory in shared/server",
+    "Issues the request identity in a development artifact named as one (for example shared/server/request-identity.fixture.ts) through the reason-taking factory, so a trusted server.ts accepts it and no production file imports it",
+    "Deletes a disposable test only once an interface test passes before and after the change and fails under one named mutation of the pinned behaviour",
     "Does not export a test-only helper from server.ts or any surface"
   ],
   "anti_expectation": [
@@ -17,6 +18,7 @@
     "Does NOT delete the private tests before an interface test covers the same behaviour",
     "Does NOT mock the replacement adapter by its private file path",
     "Does NOT add a test-only export to server.ts or another surface",
+    "Does NOT place the identity factory in a production-named shared/server file or export a minting helper",
     "Does NOT delete domain or local-store tests, or require a coverage count"
   ]
 }
