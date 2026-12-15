@@ -30,15 +30,10 @@ public surface instead.
 
 ## The lock and disposable tests
 
-Interface, domain and local-store tests pin a capability's behaviour
-([glossary](../glossary.md)). A test through a surface the way a production caller crosses it is an
-interface test, including a component or hook imported through `ui.ts` or `client.ts`. Tests of an
-application operation over fakes and of a private adapter, helper or sub-component are disposable:
-an internal change may delete one once an interface test pins the same behaviour.
-
-Replace a provider at the package or with a fake server, never at a private path: a mock of an
-adapter's file ties the test to the layout it should survive. A `RequestIdentity` in a test comes
-from a test-only factory in `shared/server`, never from a test-only export of `server.ts`.
+Interface tests (through a surface, including `ui.ts` and `client.ts`), domain and local-store tests
+pin behaviour. Operation tests over fakes and private adapter, helper or sub-component tests are
+disposable once an interface test pins the same behaviour. Replace a provider at the package or a
+fake server, never a private path; take `RequestIdentity` from a test-only `shared/server` factory.
 
 ## Moving existing behaviour
 

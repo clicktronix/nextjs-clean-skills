@@ -6,7 +6,7 @@
 
 ## Domain model and design
 Research: not needed — every fact is in this repository (contract-paths resolution, rule toolchain, install path) or in the measured adopter snapshot; no dependency API changes
-Glossary: unchanged — the repository keeps its glossary in plugins/nextjs-clean-skills/skills/designing-architecture/references/glossary.md, which this branch extends with Route-private code, Unconsumed export, Interface test and Disposable test; there is no GLOSSARY.md
+Glossary: unchanged — there is no GLOSSARY.md, and the skill glossary reference sits at its 2600-character lint limit; route-private code is defined in the contract section Route-Private Code, interface and disposable tests in testing-by-capability.md, unconsumed exports in rules/README.md
 ADR: none — recorded as "Amendment 2026-12-15" in docs/0001-capability-first-modules.md, the repository's only ADR, following its 2026-11-23 amendment
 Prototype: not needed — no UI or state model; the observable is the advisory report, whose sections and classifications are fixed in Architecture, and the problem was drawn for the owner before this spec
 Seams: the CLI of rules/check-module-depth.mjs run in a sandbox project by scripts/validate-module-depth.mjs, as validate-module-cohesion.mjs drives the cohesion advisor; skill and contract prose through validate-docs.mjs, lint-no-content-duplication.mjs, lint-provenance.mjs and validate-scenarios.mjs

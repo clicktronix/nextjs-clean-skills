@@ -34,9 +34,9 @@ boundary; they cannot infer it from code.
 
 ### Route-Private Behaviour
 
-Before code stays under `app/**`, ask what survives a redesign of the route
+Before code stays private to a route, ask what survives a redesign of the route
 ([Route-Private Code](../../../../docs/architecture-contract.md#route-private-code)). State, a
-provider, a mutation, a data read, a server action or a file another route imports moves to the
+provider, a mutation, a data read or a file another route imports moves to the
 owning capability and is reached through its surface. It does not go to `shared/`, which needs two
 capability consumers and identical meaning, and it is not left in place with a second route
 importing it. Name the owner with the gate above. Layout, page-only presentation and framework glue
