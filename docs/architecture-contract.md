@@ -104,12 +104,14 @@ the resulting ownership boundary; they cannot discover that boundary.
 
 Route-private code is every `_`-prefixed folder under `app/**` and every non-convention file of a
 route segment. It owns nothing that survives a redesign of the route. State, providers, mutations,
-data reads, server actions and code another route imports belong to a capability, which the routes
-import through its surface; layout, page-only presentation and framework glue stay.
+data reads and server actions belong to a capability, which the routes import through its surface;
+layout, page-only presentation and framework glue stay. Reuse follows [rule 18](#dependency-direction):
+private code an ancestor route keeps for two or more child subtrees is reuse too (hoisted).
 
 This is a review-only decision. `rules/check-module-depth.mjs` is evidence: it lists the routes whose
 private code another route imports, or holds a context provider, a TanStack Query hook, `fetch` or
-`'use server'`. No path rule can tell glue from behaviour, and size never decides it.
+`'use server'`, and reports the same markers in convention files (`page.tsx`, `layout.tsx`) on a line
+of their own. No path rule can tell glue from behaviour, and size never decides it.
 
 ## Optional Internal Segments
 

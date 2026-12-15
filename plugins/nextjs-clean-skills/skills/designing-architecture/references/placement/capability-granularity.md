@@ -34,13 +34,11 @@ boundary; they cannot infer it from code.
 
 ### Route-Private Behaviour
 
-Before code stays private to a route, ask what survives a redesign of the route
-([Route-Private Code](../../../../docs/architecture-contract.md#route-private-code)). State, a
-provider, a mutation, a data read or a file another route imports moves to the
-owning capability and is reached through its surface. It does not go to `shared/`, which needs two
-capability consumers and identical meaning, and it is not left in place with a second route
-importing it. Name the owner with the gate above. Layout, page-only presentation and framework glue
-stay.
+Before code stays private to a route, apply
+[Route-Private Code](../../../../docs/architecture-contract.md#route-private-code). Name the owner
+with the gate above: behaviour goes to a capability, reached through its surface. Presentation two
+routes need goes to `shared/ui` under [shared admission](../../../../docs/architecture-contract.md#shared-admission),
+not to a capability and not left in place with a second route importing it.
 
 **Verification: review-only.** The route-private section of `rules/check-module-depth.mjs` lists
 routes to examine; a flagged route is a question, not a defect, and its line counts are context.
