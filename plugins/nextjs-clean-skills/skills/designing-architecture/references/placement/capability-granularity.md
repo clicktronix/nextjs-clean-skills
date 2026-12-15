@@ -36,9 +36,11 @@ boundary; they cannot infer it from code.
 
 Before code stays private to a route, apply
 [Route-Private Code](../../../../docs/architecture-contract.md#route-private-code). Name the owner
-with the gate above: behaviour goes to a capability, reached through its surface. Presentation two
-routes need goes to `shared/ui` under [shared admission](../../../../docs/architecture-contract.md#shared-admission),
-not to a capability and not left in place with a second route importing it.
+with the gate above: behaviour goes to a capability, reached through its surface. Presentation that
+belongs to one capability stays in that capability's `ui`, even when two routes render it.
+Presentation two routes need that has no owning capability goes to `shared/ui` once
+[shared admission](../../../../docs/architecture-contract.md#shared-admission) passes; do not leave
+it in place with a second route importing it.
 
 **Verification: review-only.** The route-private section of `rules/check-module-depth.mjs` lists
 routes to examine; a flagged route is a question, not a defect, and its line counts are context.
