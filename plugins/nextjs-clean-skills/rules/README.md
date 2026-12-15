@@ -141,11 +141,17 @@ It prints three sections. Line counts are context; no count is a threshold.
 - `surface consumption` sorts every name a capability's root surface exports as consumed outside
   (by `app/**`, another capability or a root file such as `proxy.ts`), consumed only by the
   capability itself, or unconsumed. Named and type-only imports, re-exports, `import()` read by
-  name, `typeof import('…').X` and namespace imports count; test, story, mock and fixture files and
-  files outside `sourceRoot` do not. Names of `actions.ts` and `query-cache.ts` consumed only by their
+  name, `typeof import('…').X` and namespace imports count, each followed through the binding that
+  holds it (a name read from a parameter of the same spelling is not a read of the namespace; a
+  namespace that is assigned, returned, exported or passed on is read as every name); `export *`
+  carries every name but `default`; test, story, mock and fixture files and files outside
+  `sourceRoot` do not. A `server.d.ts` beside `server.js` is the same surface, its type exports
+  included. Names of `actions.ts` and `query-cache.ts` consumed only by their
   own capability are not flagged, because the contract routes them inward; they are printed as a
   `routed inward` count. Those two surfaces are the built-in `ROUTED_INWARD` names, not a contract key.
-- `test coupling` (advisory) sorts, per capability, its test files into three classes: `through
+- `test coupling` (advisory) sorts, per capability, its test files (`*.test.*` and `*.spec.*` files
+  anywhere inside it; stories, mocks, fixtures and helpers are test support, not tests, and are not
+  counted, whatever they import) into three classes: `through
   surfaces` (only root surfaces), `domain` (files under the capability's `domain/**`, with or without
   root surfaces; domain tests are part of the lock, not disposable candidates) and `private` (any
   other private file: `application/`, `server/`, `client/`, `ui/`, `lib`, messages and so on). Only

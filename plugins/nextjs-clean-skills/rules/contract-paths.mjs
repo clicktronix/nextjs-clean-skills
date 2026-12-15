@@ -528,6 +528,19 @@ function bundlerEntries(directory, remembered) {
  * Every static module-loading form, with its kind. Callers decide whether type-only edges matter;
  * cycle detection keeps them because the contract requires an acyclic module graph.
  */
+// `require`, `module.require` and `module['require']`, and nothing else. Accepting any property
+// access named `require` read `loader.require(name)` — an ordinary method call on somebody's
+// object — as a module edge. `literal` reads a string argument the way the caller unwraps it.
+export function requireTarget(expression, literal) {
+  if (ts.isIdentifier(expression)) return expression.text === 'require'
+  const receiver = ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression)
+  if (!receiver) return false
+  if (!ts.isIdentifier(expression.expression) || expression.expression.text !== 'module') return false
+  return ts.isPropertyAccessExpression(expression)
+    ? ts.isIdentifier(expression.name) && expression.name.text === 'require'
+    : literal(expression.argumentExpression) === 'require'
+}
+
 export function moduleEdges(parsed, paths = {}) {
   const { verbatimModuleSyntax = false, importer = parsed.fileName } = paths
   const edges = []
@@ -538,18 +551,7 @@ export function moduleEdges(parsed, paths = {}) {
     const specifier = literal(node)
     if (specifier !== null) edges.push({ specifier, typeOnly: typeOnly || declaration })
   }
-  // `require` and `module.require` / `module['require']`, and nothing else. Accepting any property
-  // access named `require` read `loader.require(name)` — an ordinary method call on somebody's
-  // object — as a module edge.
-  const isRequireTarget = (expression) => {
-    if (ts.isIdentifier(expression)) return expression.text === 'require'
-    const receiver = ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression)
-    if (!receiver) return false
-    if (!ts.isIdentifier(expression.expression) || expression.expression.text !== 'module') return false
-    return ts.isPropertyAccessExpression(expression)
-      ? ts.isIdentifier(expression.name) && expression.name.text === 'require'
-      : literal(expression.argumentExpression) === 'require'
-  }
+  const isRequireTarget = (expression) => requireTarget(expression, literal)
   // `every()` on an empty list is true, so `import {} from './x'` and `export {} from './x'` were
   // classified as entirely type-only and dropped. They import nothing by name and still load the
   // module for its side effects, which is a value edge.

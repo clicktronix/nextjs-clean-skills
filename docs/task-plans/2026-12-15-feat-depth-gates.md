@@ -67,6 +67,7 @@ Delivers: the same run lists, per capability, test files that cross only root su
 - [x] Private importers are listed; a test outside every capability is not counted
 Evidence: node scripts/validate-module-depth.mjs → module depth tool ok (52 report cases, 3 configuration failures) @ c4cac86
 Fixes: round 1 → a6d5831, 2c0aad5, c4cac86, 82ba13b..17632bd (cherry-picked) — walker scope and dev-directory depth, recursion, counts and output order, convention files and hoisting, identity fixture, deletion gate, restated rules, unshipped-doc predicate
+Fixes: codex round 1 → 7aa2a2b..76559a6 and the shared requireTarget — namespace and dynamic-import binding reads, star re-export default, computed-import prefixes, declaration surfaces, test discovery and test-file definition, aliased markers, presentation ownership
 
 ## Verify
 - [ ] Full validation and the acceptance criteria of the spec

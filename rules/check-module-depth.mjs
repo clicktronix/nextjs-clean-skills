@@ -17,6 +17,7 @@ import {
   isDevelopmentArtifactDirectory,
   isDevelopmentArtifactFile,
   SOURCE_EXTENSIONS,
+  requireTarget,
 } from './contract-paths.mjs'
 
 const configurationError = (message) => {
@@ -440,13 +441,7 @@ function importsOf(parsed) {
   const push = (specifier, typeOnly, reads, star = false) => {
     if (specifier !== null) uses.push({ specifier, typeOnly, reads, star })
   }
-  // `require`, `module.require` and `module['require']`: the forms the resolver reads as an edge.
-  const isRequireTarget = (callee) => {
-    if (ts.isIdentifier(callee)) return callee.text === 'require'
-    if (!(ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))) return false
-    if (!ts.isIdentifier(callee.expression) || callee.expression.text !== 'module') return false
-    return ts.isPropertyAccessExpression(callee) ? callee.name.text === 'require' : literal(callee.argumentExpression) === 'require'
-  }
+  const isRequireTarget = (callee) => requireTarget(callee, literal)
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && node.importClause) {
       const clause = node.importClause
