@@ -11,11 +11,12 @@ Owned paths: rules/check-module-depth.mjs, scripts/validate-module-depth.mjs, pa
 Deciding check: node scripts/validate-module-depth.mjs
 Delivers: running node rules/check-module-depth.mjs in a project prints each route whose private code another route imports or that holds a provider, query or mutation hook, fetch or 'use server', with lines and files, and exits 0
 
-- [ ] A route imported by another route's subtree is flagged with the cross-route marker
-- [ ] A route holding createContext, a TanStack Query hook, fetch, or 'use server' in a prologue or a function is flagged with that marker
-- [ ] _components, _internal and a non-convention file beside page.tsx are walked; a presentation-only route is not flagged
-- [ ] A missing contract or moduleRoot exits non-zero with the reason
-- [ ] validate-module-depth.mjs runs in npm run validate
+- [x] A route imported by another route's subtree is flagged with the cross-route marker
+- [x] A route holding createContext, a TanStack Query hook, fetch, or 'use server' in a prologue or a function is flagged with that marker
+- [x] _components, _internal and a non-convention file beside page.tsx are walked; a presentation-only route is not flagged
+- [x] A missing contract or moduleRoot exits non-zero with the reason
+- [x] validate-module-depth.mjs runs in npm run validate
+Evidence: node scripts/validate-module-depth.mjs → module depth tool ok (21 report cases, 3 configuration failures) @ 9b979cf
 
 ## Slice 2 — Surface consumption report
 Blocked by: 1
