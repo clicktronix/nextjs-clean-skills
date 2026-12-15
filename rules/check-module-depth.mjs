@@ -679,7 +679,11 @@ function surfaceConsumptionSection() {
   return lines
 }
 
-// A test of a capability is a development file inside it, classed by what it imports of its own
+// A test file is a `.test.` or `.spec.` file; stories, mocks, fixtures and helpers are test support,
+// whatever directory they sit in, and are not counted.
+const TEST_FILE = new RegExp('\\.(test|spec)\\.(' + SOURCE_EXTENSIONS.join('|') + ')$')
+
+// A test of a capability is a test file inside it, classed by what it imports of its own
 // capability: "private" when any production file is neither a root surface nor under domain/**,
 // "domain" when it reaches domain/** files (with or without root surfaces), else "through
 // surfaces". A root surface of any capability, a test helper and another capability's files do
@@ -692,16 +696,15 @@ function testCouplingSection() {
     .map((entry) => entry.name)
     .sort(compare)
   const tests = new Map(capabilities.map((name) => [name, []]))
-  for (const { file, development } of inventory) {
-    const parts = development ? relativeParts(moduleRoot, file) : null
+  for (const { file } of inventory) {
+    const parts = TEST_FILE.test(path.basename(file)) ? relativeParts(moduleRoot, file) : null
     if (parts && parts.length > 1 && tests.has(parts[0])) tests.get(parts[0]).push(file)
   }
 
   const importedFilesOf = (test, directory) => {
     const found = new Set()
-    for (const use of importsOf(parse(test))) {
-      if (use.computed) continue
-      for (const resolved of resolveEdgeTargets(paths, test, use.specifier, { typeOnly: use.typeOnly })) {
+    for (const edge of moduleEdges(parse(test), { ...paths, importer: test })) {
+      for (const resolved of resolveEdgeTargets(paths, test, edge.specifier, edge)) {
         for (const candidate of resolved.ambiguous ?? (resolved.file ? [resolved.file] : [])) {
           const target = sourceTarget(candidate)
           const parts = target && relativeParts(directory, target)
