@@ -23,6 +23,10 @@
 | Client cache | Browser-owned keyed copy with explicit freshness and invalidation. |
 | Authority | Store, owned service, or application policy that commits a rule. |
 | Shared admission | Evidence required before capability-neutral code enters `shared/**`. |
+| Route-private code | Code under a route's `_`-prefixed folders, or beside its convention files, that only that route and its descendants use: layout, page-only presentation and framework glue. It owns nothing that survives a redesign of the route. |
+| Unconsumed export | A name a public surface publishes that no production file outside the capability imports. |
+| Interface test | A test that crosses a public surface the way a production caller does, including a component or hook imported through `ui.ts` or `client.ts`. It replaces a provider at the package or a fake server, never at a private path. Interface tests, domain tests and local-store tests pin a capability's behaviour. |
+| Disposable test | A test of an application operation over fakes, or of a private adapter, helper or sub-component. A change inside the capability may delete it once an interface test pins the same behaviour. |
 
 **Direction is not depth.** Correct imports do not justify a forwarding operation.
 
