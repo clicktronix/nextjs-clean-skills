@@ -309,6 +309,35 @@ try {
       ['app/(shell)/shadow-a', 'app/(shell)/shadow-b', 'app/(shell)/shadow-c', 'app/(shell)/shadow-d']
     )
     expectReport(
+      'a local variable of a marker name shadows the import whatever its kind, and a binding obtained through a module is a marker',
+      {
+        [ROUTE + 'var-a/_components/caption.tsx']:
+          "const createContext = () => 'caption'\nexport const Card = () => <div>{createContext()}</div>\n",
+        [ROUTE + 'var-b/_components/nested.tsx']:
+          "import { createContext } from 'react'\nexport type C = typeof createContext\nexport function g() {\n  const createContext = () => 'caption'\n  return createContext()\n}\n",
+        [ROUTE + 'var-c/_components/props.tsx']:
+          "export const Card = (props: { fetch: () => void }) => {\n  const { fetch } = props\n  return fetch()\n}\n",
+        [ROUTE + 'var-d/_components/loops.tsx']:
+          "export function run(hooks: Array<() => void>) {\n  for (const useQuery of hooks) useQuery()\n  try {\n    hooks[0]()\n  } catch (fetch) {\n    ;(fetch as () => void)()\n  }\n}\n",
+        [ROUTE + 'var-e/_components/named.tsx']:
+          "export const walk = function useMutation(depth: number): number {\n  return depth > 0 ? useMutation(depth - 1) : 0\n}\n",
+        [ROUTE + 'var-f/_components/aliased.tsx']:
+          "import { createContext as make } from 'react'\nexport type M = typeof make\nexport function h() {\n  let make = () => 1\n  return make()\n}\n",
+        [ROUTE + 'req-a/_components/required.tsx']:
+          "const { createContext } = require('react')\nexport const Ctx = createContext(null)\n",
+        [ROUTE + 'req-b/_components/member.tsx']:
+          "const react = require('react')\nconst { useQuery } = react\nconst { useMutation } = require('@tanstack/react-query')\nexport const q = () => [useQuery({}), useMutation({})]\n",
+        [ROUTE + 'req-c/_components/awaited.tsx']:
+          "export const load = async () => {\n  const { createContext } = await import('react')\n  return createContext(null)\n}\n",
+      },
+      [
+        'provider: app/(shell)/req-a/_components/required.tsx',
+        'query-hook: app/(shell)/req-b/_components/member.tsx',
+        'provider: app/(shell)/req-c/_components/awaited.tsx',
+      ],
+      ['app/(shell)/var-a', 'app/(shell)/var-b', 'app/(shell)/var-c', 'app/(shell)/var-d', 'app/(shell)/var-e', 'app/(shell)/var-f']
+    )
+    expectReport(
       'namespaced provider',
       { [ROUTE + 'work/_components/ctx.tsx']: "import * as React from 'react'\nexport const Ctx = React.createContext(null)\n" },
       ['provider']
@@ -488,6 +517,29 @@ try {
       [],
       [],
       { [SERVER]: { outside: ['NsType', 'nsA', 'nsB', 'nsC'], unconsumed: ['unusedNs'] } }
+    )
+    expectReport(
+      'a literal computed property name in a destructuring pattern reads just that name, a variable one reads every name',
+      {
+        [WORK + 'server.ts']: 'export const used = 1\nexport const unused = 1\nexport default 3\n',
+        'src/modules/billing/server.ts': 'export const awaitedUsed = 1\nexport const awaitedUnused = 1\n',
+        'src/modules/ledger/server.ts': 'export const thenUsed = 1\nexport const thenUnused = 1\n',
+        'src/modules/audit/server.ts': 'export const keyedOne = 1\nexport const keyedTwo = 1\n',
+        [ROUTE + 'f/page.tsx']:
+          "import * as members from '@/modules/work-items/server'\nconst { ['used']: picked } = members\n" +
+          "export const load = async () => {\n  const { ['awaitedUsed']: awaited } = await import('@/modules/billing/server')\n  return awaited\n}\n" +
+          "export const chained = import('@/modules/ledger/server').then(({ [`thenUsed`]: t }) => t)\n" +
+          "import * as audit from '@/modules/audit/server'\nconst key = 'keyedOne'\nconst { [key]: keyed } = audit\n" +
+          'export default () => [picked, keyed]\n',
+      },
+      [],
+      [],
+      {
+        [SERVER]: { outside: ['used'], unconsumed: ['default', 'unused'] },
+        'modules/billing/server.ts': { outside: ['awaitedUsed'], unconsumed: ['awaitedUnused'] },
+        'modules/ledger/server.ts': { outside: ['thenUsed'], unconsumed: ['thenUnused'] },
+        'modules/audit/server.ts': { outside: ['keyedOne', 'keyedTwo'] },
+      }
     )
     expectReport(
       'an escaping namespace or an unreadable dynamic import consumes every name',
@@ -903,29 +955,29 @@ try {
       { [SERVER]: { outside: ['wellKnown'], unconsumed: ['fromCache', 'fromHidden'] } }
     )
 
-    // CommonJS exports are the statically spelled ones.
+    // CommonJS surfaces are outside the measured scope: printed as not measured, no name judged.
     expectReport(
-      'CommonJS surfaces carry their statically named exports',
+      'a CommonJS surface is not measured and none of its names is judged, an ESM surface beside it is',
       {
         [WORK + 'server.cjs']:
-          "exports.used = 1\nexports.unused = 2\nmodule.exports.also = 3\nexports['quoted'] = 4\n" +
-          "Object.defineProperty(exports, 'defined', { value: 5 })\nexports.chain = exports.chained = 6\n",
-        [WORK + 'client.cjs']: "const a = 1\nmodule.exports = { a, b: 1, 'c': 2, d() {} }\n",
-        [WORK + 'rsc.cjs']: "const base = {}\nmodule.exports = { ...base, spread: 1 }\n",
-        [WORK + 'ui.cjs']: 'module.exports = function Ui() {}\n',
+          "const key = 'load'\nexports.used = 1\nexports.unused = 2\nexports[key] = 3\nmodule.exports = { current: 4 }\nexports.detached = 5\n",
+        [WORK + 'client.js']: 'function Client() {}\nmodule.exports = { draw: Client, unusedDraw: Client }\n',
+        [WORK + 'ui.ts']:
+          "export function format(exports: { title: string }) {\n  exports.title = 'abc'\n}\nexport const lonely = 1\nexport const read = 1\n",
         [ROUTE + 'x6/page.tsx']:
-          "const { used } = require('@/modules/work-items/server.cjs')\n" +
-          "export const b = require('@/modules/work-items/client.cjs').b\n" +
-          "export const ui = require('@/modules/work-items/ui.cjs')\n" +
-          'export default () => [used, ui]\n',
+          "import client from '@/modules/work-items/client'\nimport { read } from '@/modules/work-items/ui'\n" +
+          "const { used } = require('@/modules/work-items/server.cjs')\nexport default () => [client.draw(), used, read]\n",
       },
-      ['unmeasured: 2 imports', 'modules/work-items/rsc.cjs: module.exports', 'modules/work-items/ui.cjs: module.exports'],
-      [],
+      [
+        'modules/work-items/server.cjs: not measured: CommonJS surface',
+        'modules/work-items/client.js: not measured: CommonJS surface',
+        'unmeasured: 0 imports',
+      ],
+      ['unconsumed: detached', 'unconsumed: draw', 'unconsumed: key', 'title'],
       {
-        'modules/work-items/server.cjs': { outside: ['used'], unconsumed: ['also', 'chain', 'chained', 'defined', 'quoted', 'unused'] },
-        'modules/work-items/client.cjs': { outside: ['b'], unconsumed: ['a', 'c', 'd'] },
-        'modules/work-items/rsc.cjs': { unconsumed: ['spread'] },
-        'modules/work-items/ui.cjs': { outside: ['default'] },
+        'modules/work-items/server.cjs': {},
+        'modules/work-items/client.js': {},
+        'modules/work-items/ui.ts': { outside: ['read'], unconsumed: ['format', 'lonely'] },
       }
     )
 
@@ -1134,7 +1186,7 @@ try {
         '== test coupling ==',
         'modules/catalog: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import',
         'modules/work-items: 13 test files, 3 through surfaces, 2 domain, 8 private, 0 with no capability import',
-        '  imports private files: modules/work-items/__tests__/by-alias.test.ts (lib/shape.ts)',
+        '  imports private files: modules/work-items/__tests__/by-alias.test.ts (../billing/lib/secret.ts, lib/shape.ts)',
         '  imports private files: modules/work-items/__tests__/cjs.test.ts (server/helper.cjs)',
         '  imports private files: modules/work-items/__tests__/domain-private.test.ts (lib/helper.ts)',
         '  imports private files: modules/work-items/__tests__/side-effect.test.ts (server/register.ts)',
@@ -1162,6 +1214,30 @@ try {
         'page.test.tsx (',
         'thing.test.ts (',
       ]
+    )
+    expectReport(
+      'a test that imports private code of another capability is private, with that capability named in the path',
+      {
+        [WORK + 'server.ts']: 'export const a = 1\n',
+        'src/modules/billing/server.ts': 'export const b = 1\n',
+        'src/modules/billing/server/helper.ts': 'export const helper = 1\n',
+        'src/modules/billing/domain/rules.ts': 'export const rule = 1\n',
+        [WORK + '__tests__/foreign-only.test.ts']: "import { helper } from '../../billing/server/helper'\nexport const f = helper\n",
+        [WORK + '__tests__/foreign-and-surface.test.ts']:
+          "import { a } from '../server'\nimport { helper } from '@/modules/billing/server/helper'\nexport const fs = [a, helper]\n",
+        [WORK + '__tests__/foreign-domain.test.ts']: "import { rule } from '../../billing/domain/rules'\nexport const fd = rule\n",
+        [WORK + '__tests__/foreign-surface.test.ts']: "import { b } from '../../billing/server'\nexport const fb = b\n",
+        [ROUTE + 'w/page.tsx']: 'export default () => null\n',
+      },
+      [
+        'modules/work-items: 4 test files, 1 through surfaces, 0 domain, 3 private, 0 with no capability import',
+        '  imports private files: modules/work-items/__tests__/foreign-only.test.ts (../billing/server/helper.ts)',
+        '  imports private files: modules/work-items/__tests__/foreign-and-surface.test.ts (../billing/server/helper.ts)',
+        '  imports private files: modules/work-items/__tests__/foreign-domain.test.ts (../billing/domain/rules.ts)',
+        'modules/billing: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import',
+        '4 test files: 1 through surfaces, 0 domain, 3 private, 0 with no capability import',
+      ],
+      ['imports private files: modules/work-items/__tests__/foreign-surface.test.ts']
     )
     expectReport(
       'a test that imports nothing of a capability is not counted as going through its surfaces',
