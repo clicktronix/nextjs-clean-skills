@@ -182,7 +182,12 @@ try {
       sandbox,
       {
         alias: 'src/*',
-        extraPaths: { '~feature/*': ['src/modules/mapped/*'], '~short/*': ['src/modules/shorter/*'] },
+        extraPaths: {
+          '~feature/*': ['src/modules/mapped/*'],
+          '~short/*': ['src/modules/shorter/*'],
+          '~exact/server': ['src/modules/exact/server.ts'],
+          '~exact2/server': ['src/modules/exact2/server.ts'],
+        },
         contract: {
           sourceRoot: 'src',
           moduleRoot: 'src/modules',
@@ -286,6 +291,22 @@ try {
       },
       ['app/(shell)/work', 'provider: app/(shell)/work/_components/aliased.tsx', 'query-hook: app/(shell)/work/_components/aliased.tsx'],
       ['app/(shell)/plain:']
+    )
+    expectReport(
+      'a parameter or a local function of a marker name shadows the import and is not a marker; the import is one where nothing shadows it',
+      {
+        [ROUTE + 'shadow-a/_components/typed.tsx']:
+          "import { createContext as make } from 'react'\nexport type Maker = typeof make\nexport const run = (make: () => void) => make()\n",
+        [ROUTE + 'shadow-b/_components/hook.tsx']:
+          "import { useQuery } from '@tanstack/react-query'\nexport type Q = typeof useQuery\nexport const f = (useQuery: () => void) => useQuery()\n",
+        [ROUTE + 'shadow-c/_components/local.tsx']:
+          "import { createContext } from 'react'\nexport type C = typeof createContext\nexport function g() {\n  function createContext() {}\n  return createContext()\n}\n",
+        [ROUTE + 'shadow-d/_components/destructured.tsx']: 'export const h = ({ fetch }: { fetch: () => void }) => fetch()\n',
+        [ROUTE + 'shadow-e/_components/mixed.tsx']:
+          "import { createContext as make } from 'react'\nexport const real = make(null)\nexport const other = (make: () => void) => make()\n",
+      },
+      ['app/(shell)/shadow-e', 'provider: app/(shell)/shadow-e/_components/mixed.tsx'],
+      ['app/(shell)/shadow-a', 'app/(shell)/shadow-b', 'app/(shell)/shadow-c', 'app/(shell)/shadow-d']
     )
     expectReport(
       'namespaced provider',
@@ -777,6 +798,137 @@ try {
       { [SERVER]: {}, 'modules/billing/server.ts': { unconsumed: ['billingStill'] }, 'modules/ledger/server.ts': {} }
     )
 
+    // A local export list carries a namespace or a pending import out: the names escape, resolved through the specifier.
+    expectReport(
+      'a namespace or a pending import exported by a local list escapes; an exported spelling is not a use',
+      {
+        [WORK + 'server.ts']: 'export const nsOne = 1\nexport const nsTwo = 1\n',
+        [WORK + 'ui.ts']: 'export const uiOne = 1\n',
+        [WORK + 'rsc.ts']: 'export const rscOne = 1\n',
+        [WORK + 'client.ts']: 'export const clientOne = 1\n',
+        [WORK + 'stream.ts']: 'export const streamOne = 1\n',
+        [ROUTE + 'x1/page.tsx']:
+          "import * as nsApi from '@/modules/work-items/server'\n" +
+          "import * as renamedApi from '@/modules/work-items/ui'\n" +
+          "import * as unrelated from '@/modules/work-items/stream'\n" +
+          "import reqApi = require('@/modules/work-items/rsc')\n" +
+          "const pending = import('@/modules/work-items/client')\n" +
+          'const other = 1\n' +
+          'export { nsApi, renamedApi as ns, reqApi, pending, other as unrelated }\n',
+      },
+      [],
+      [],
+      {
+        [SERVER]: { outside: ['nsOne', 'nsTwo'] },
+        'modules/work-items/ui.ts': { outside: ['uiOne'] },
+        'modules/work-items/rsc.ts': { outside: ['rscOne'] },
+        'modules/work-items/client.ts': { outside: ['clientOne'] },
+        'modules/work-items/stream.ts': { unconsumed: ['streamOne'] },
+      }
+    )
+
+    // An exact compiler alias names one specifier; a prefix that can grow into it reaches its target, a longer one cannot.
+    expectReport(
+      'a non-literal import with a static prefix through an exact compiler mapping leaves that capability unjudged',
+      {
+        'src/modules/exact/server.ts': 'export const exactStill = 1\n',
+        'src/modules/exact2/server.ts': 'export const exact2Stays = 1\n',
+        [ROUTE + 'x2/page.tsx']:
+          'export const a = (surface: string) => import(`~exact/$' + '{surface}`)\n' +
+          'export const b = (surface: string) => import(`~exact/s$' + '{surface}`)\n' +
+          'export const c = (surface: string) => import(`~exact2/server/deep/$' + '{surface}`)\n',
+      },
+      ['unmeasured: 3 imports', 'not measured: an unmeasured import could reach exact'],
+      [],
+      { 'modules/exact/server.ts': {}, 'modules/exact2/server.ts': { unconsumed: ['exact2Stays'] } }
+    )
+
+    // Every import form is a use, even one that names nothing.
+    expectReport(
+      'a side-effect import that cannot be resolved is unmeasured and leaves its capability unjudged',
+      {
+        [WORK + 'server.ts']: 'export const sideNamed = 1\n',
+        'src/modules/sidefx/server.ts': 'export const sidefxUnused = 1\n',
+        [ROUTE + 'x3/page.tsx']:
+          "import '@/modules/sidefx/missing'\nimport '@/modules/work-items/server'\nexport default () => null\n",
+      },
+      ['unmeasured: 1 imports', 'app/(shell)/x3/page.tsx: @/modules/sidefx/missing', 'not measured: an unmeasured import could reach sidefx'],
+      [],
+      { [SERVER]: { unconsumed: ['sideNamed'] }, 'modules/sidefx/server.ts': {} }
+    )
+    expectReport(
+      'a bare require or import statement reads no name',
+      {
+        [WORK + 'server.ts']: 'export const bareOne = 1\n',
+        [ROUTE + 'x4/page.tsx']:
+          "require('@/modules/work-items/server')\nimport('@/modules/work-items/server')\nvoid import('@/modules/work-items/server')\n" +
+          "export const f = async () => {\n  await import('@/modules/work-items/server')\n}\nexport default () => null\n",
+      },
+      [],
+      [],
+      { [SERVER]: { unconsumed: ['bareOne'] } }
+    )
+
+    // Independent implementation files of one surface name are separate entries, each with only its own declaration.
+    expectReport(
+      'two implementation files of one surface name are two surfaces, each with its own declaration',
+      {
+        [WORK + 'server.mjs']: 'export const ESM = 1\n',
+        [WORK + 'server.d.mts']: 'export declare const ESM: number\nexport type EsmType = string\n',
+        [WORK + 'server.ts']: 'export const other = 1\n',
+        [WORK + 'server.d.ts']: 'export declare const other: number\nexport type TsType = string\n',
+        [ROUTE + 'x5/page.tsx']: "import * as api from '@/modules/work-items/server.mjs'\nexport { api }\n",
+      },
+      [],
+      [],
+      {
+        'modules/work-items/server.mjs': { outside: ['ESM', 'EsmType'] },
+        [SERVER]: { unconsumed: ['TsType', 'other'] },
+      }
+    )
+
+    // A dot-directory is not a route-less tool folder under appRoot: .well-known is a route; caches and other dot-directories are not walked.
+    expectReport(
+      'a .well-known route is walked and a dot-directory of tools or caches is not',
+      {
+        [WORK + 'server.ts']: 'export const wellKnown = 1\nexport const fromCache = 1\nexport const fromHidden = 1\n',
+        'src/app/.well-known/metadata/route.ts':
+          "import { load } from './_internal/read'\nimport { wellKnown } from '@/modules/work-items/server'\nexport const GET = () => [wellKnown, load()]\n",
+        'src/app/.well-known/metadata/_internal/read.ts': "export const load = () => fetch('/meta')\n",
+        'src/app/.cache/leak.ts': "import { fromCache } from '@/modules/work-items/server'\nexport const c = fromCache\n",
+        'src/.hidden/leak.ts': "import { fromHidden } from '@/modules/work-items/server'\nexport const h = fromHidden\n",
+      },
+      ['app/.well-known/metadata: 1 private file', 'fetch: app/.well-known/metadata/_internal/read.ts'],
+      [],
+      { [SERVER]: { outside: ['wellKnown'], unconsumed: ['fromCache', 'fromHidden'] } }
+    )
+
+    // CommonJS exports are the statically spelled ones.
+    expectReport(
+      'CommonJS surfaces carry their statically named exports',
+      {
+        [WORK + 'server.cjs']:
+          "exports.used = 1\nexports.unused = 2\nmodule.exports.also = 3\nexports['quoted'] = 4\n" +
+          "Object.defineProperty(exports, 'defined', { value: 5 })\nexports.chain = exports.chained = 6\n",
+        [WORK + 'client.cjs']: "const a = 1\nmodule.exports = { a, b: 1, 'c': 2, d() {} }\n",
+        [WORK + 'rsc.cjs']: "const base = {}\nmodule.exports = { ...base, spread: 1 }\n",
+        [WORK + 'ui.cjs']: 'module.exports = function Ui() {}\n',
+        [ROUTE + 'x6/page.tsx']:
+          "const { used } = require('@/modules/work-items/server.cjs')\n" +
+          "export const b = require('@/modules/work-items/client.cjs').b\n" +
+          "export const ui = require('@/modules/work-items/ui.cjs')\n" +
+          'export default () => [used, ui]\n',
+      },
+      ['unmeasured: 2 imports', 'modules/work-items/rsc.cjs: module.exports', 'modules/work-items/ui.cjs: module.exports'],
+      [],
+      {
+        'modules/work-items/server.cjs': { outside: ['used'], unconsumed: ['also', 'chain', 'chained', 'defined', 'quoted', 'unused'] },
+        'modules/work-items/client.cjs': { outside: ['b'], unconsumed: ['a', 'c', 'd'] },
+        'modules/work-items/rsc.cjs': { unconsumed: ['spread'] },
+        'modules/work-items/ui.cjs': { outside: ['default'] },
+      }
+    )
+
     // Output order is a function of the contents, not of the directory listing.
     expectReport(
       'unmeasured imports of one file and hits of one route print in a fixed order',
@@ -980,8 +1132,8 @@ try {
       },
       [
         '== test coupling ==',
-        'modules/catalog: 0 test files, 0 through surfaces, 0 domain, 0 private',
-        'modules/work-items: 13 test files, 3 through surfaces, 2 domain, 8 private',
+        'modules/catalog: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import',
+        'modules/work-items: 13 test files, 3 through surfaces, 2 domain, 8 private, 0 with no capability import',
         '  imports private files: modules/work-items/__tests__/by-alias.test.ts (lib/shape.ts)',
         '  imports private files: modules/work-items/__tests__/cjs.test.ts (server/helper.cjs)',
         '  imports private files: modules/work-items/__tests__/domain-private.test.ts (lib/helper.ts)',
@@ -990,9 +1142,9 @@ try {
         '  imports private files: modules/work-items/lib/helper.test.ts (lib/helper.ts)',
         '  imports private files: modules/work-items/server/load.test.ts (server/load.ts)',
         '  imports private files: modules/work-items/tests/flow.test.ts (lib/helper.ts)',
-        'modules/billing: 2 test files, 1 through surfaces, 0 domain, 1 private',
+        'modules/billing: 2 test files, 1 through surfaces, 0 domain, 1 private, 0 with no capability import',
         '  imports private files: modules/billing/lib/secret.test.ts (lib/secret.ts)',
-        '15 test files: 4 through surfaces, 2 domain, 9 private',
+        '15 test files: 4 through surfaces, 2 domain, 9 private, 0 with no capability import',
       ],
       [
         'imports private files: modules/work-items/server.test.ts',
@@ -1012,12 +1164,30 @@ try {
       ]
     )
     expectReport(
+      'a test that imports nothing of a capability is not counted as going through its surfaces',
+      {
+        [WORK + 'server.ts']: 'export const a = 1\n',
+        'src/modules/billing/server.ts': 'export const b = 1\n',
+        [WORK + '__tests__/no-import.test.ts']: "import { test } from 'node:test'\ntest('x', () => {})\n",
+        [WORK + '__tests__/helper-only.test.ts']: "import { fake } from './support'\nexport const f = fake\n",
+        [WORK + '__tests__/support.ts']: 'export const fake = 1\n',
+        [WORK + '__tests__/own.test.ts']: "import { a } from '../server'\nexport const t = a\n",
+        [WORK + '__tests__/other-capability.test.ts']: "import { b } from '../../billing/server'\nexport const o = b\n",
+        [ROUTE + 'z/page.tsx']: 'export default () => null\n',
+      },
+      [
+        'modules/work-items: 4 test files, 2 through surfaces, 0 domain, 0 private, 2 with no capability import',
+        'modules/billing: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import',
+        '4 test files: 2 through surfaces, 0 domain, 0 private, 2 with no capability import',
+      ]
+    )
+    expectReport(
       'a capability without tests',
       {
         [WORK + 'server.ts']: 'export const a = 1\n',
         [ROUTE + 'y/page.tsx']: 'export default () => null\n',
       },
-      ['modules/work-items: 0 test files, 0 through surfaces, 0 domain, 0 private', '0 test files: 0 through surfaces, 0 domain, 0 private']
+      ['modules/work-items: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import', '0 test files: 0 through surfaces, 0 domain, 0 private, 0 with no capability import']
     )
     // A walk over nothing is not a pass.
     const noApp = run()
