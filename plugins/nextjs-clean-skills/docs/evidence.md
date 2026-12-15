@@ -215,12 +215,15 @@ Its 23 capabilities held about 137 000 production lines; route-private code held
 793 of its 918 capability test files imported private files of their capability, and 19 crossed only
 root surfaces.
 
-`rules/check-module-depth.mjs` on the same commit reported 10 of 44 routes with private code
-carrying behaviour (providers, query hooks, `fetch`; no cross-route import, which the adopter's own
-lint forbids) and sorted 1 728 surface names into 1 409 consumed outside, 195 consumed only by their
-capability and 124 unconsumed, with no unmeasured import. A spread sample of 10 unconsumed names and
-5 flagged routes, checked by hand against the source, held no false positive. Three of the ten were
-imported only by tests, and one was published twice under two surfaces.
+`rules/check-module-depth.mjs` on the same commit reported 11 of 44 routes with private code
+carrying behaviour (providers, query hooks, `fetch`) and 20 private files an ancestor route keeps for
+two or more child subtrees; there was no cross-route import, which the adopter's own lint forbids. It
+sorted 1 728 surface names into 1 409 consumed outside, 39 consumed only by their capability, 156
+actions or query keys routed inward and 124 unconsumed, with no unmeasured import, and 989 capability
+test files into 58 through surfaces, 207 domain and 724 importing other private files. A spread sample
+of 10 unconsumed names and 5 flagged routes, checked by hand against the source on the first run of
+the report, held no false positive. Three of the ten were imported only by tests, and one was
+published twice under two surfaces.
 
 This motivates the route-private rule, the consumption report and interface tests as the lock. It does
 not show that moving route-private behaviour or narrowing surfaces improves the adopter; no such change

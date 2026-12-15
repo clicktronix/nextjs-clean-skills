@@ -145,10 +145,14 @@ It prints three sections. Line counts are context; no count is a threshold.
   files outside `sourceRoot` do not. Names of `actions.ts` and `query-cache.ts` consumed only by their
   own capability are not flagged, because the contract routes them inward; they are printed as a
   `routed inward` count. Those two surfaces are the built-in `ROUTED_INWARD` names, not a contract key.
-- `test coupling` (advisory) counts, per capability, the test files that cross only root surfaces
-  and those that import private files of their capability, and names the latter. A test file outside
-  every capability is not counted. A high share of private importers means internal refactors will
-  rewrite tests; it is a prompt to read
+- `test coupling` (advisory) sorts, per capability, its test files into three classes: `through
+  surfaces` (only root surfaces), `domain` (files under the capability's `domain/**`, with or without
+  root surfaces; domain tests are part of the lock, not disposable candidates) and `private` (any
+  other private file: `application/`, `server/`, `client/`, `ui/`, `lib`, messages and so on). Only
+  the `private` class is named by path. A local-store test on a real engine lands in `private`
+  because the report cannot see the engine, so a reviewer reads each one before treating it as
+  disposable. A test file outside every capability is not counted. A high share of private
+  importers means internal refactors will rewrite tests; it is a prompt to read
   [Testing By Capability Surface](../skills/designing-architecture/references/quality/testing-by-capability.md#the-lock-and-disposable-tests),
   not a threshold.
 

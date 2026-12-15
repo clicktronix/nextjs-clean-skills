@@ -63,8 +63,10 @@ Owned paths: rules/check-module-depth.mjs, scripts/validate-module-depth.mjs
 Deciding check: node scripts/validate-module-depth.mjs
 Delivers: the same run lists, per capability, test files that cross only root surfaces and test files that import private files, naming the latter
 
-- [ ] Section 3 counts test files per capability by what they import: only root surfaces vs private files of that capability
-- [ ] Private importers are listed; a test outside every capability is not counted
+- [x] Section 3 counts test files per capability by what they import: only root surfaces vs private files of that capability
+- [x] Private importers are listed; a test outside every capability is not counted
+Evidence: node scripts/validate-module-depth.mjs → module depth tool ok (52 report cases, 3 configuration failures) @ c4cac86
+Fixes: round 1 → a6d5831, 2c0aad5, c4cac86, 82ba13b..17632bd (cherry-picked) — walker scope and dev-directory depth, recursion, counts and output order, convention files and hoisting, identity fixture, deletion gate, restated rules, unshipped-doc predicate
 
 ## Verify
 - [ ] Full validation and the acceptance criteria of the spec

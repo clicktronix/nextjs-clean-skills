@@ -602,9 +602,11 @@ function surfaceConsumptionSection() {
   return lines
 }
 
-// A test of a capability is a development file inside it. It is coupled to private code when it
-// imports a production file of its own capability that is not a root surface; a root surface of
-// any capability, a test helper and another capability's files do not count against it.
+// A test of a capability is a development file inside it, classed by what it imports of its own
+// capability: "private" when any production file is neither a root surface nor under domain/**,
+// "domain" when it reaches domain/** files (with or without root surfaces), else "through
+// surfaces". A root surface of any capability, a test helper and another capability's files do
+// not count against it.
 function testCouplingSection() {
   const publicSurfaces = new Set(paths.contract.publicSurfaces)
   const capabilities = fs
@@ -618,7 +620,7 @@ function testCouplingSection() {
     if (parts && parts.length > 1 && tests.has(parts[0])) tests.get(parts[0]).push(file)
   }
 
-  const privateFilesOf = (test, directory) => {
+  const importedFilesOf = (test, directory) => {
     const found = new Set()
     for (const use of importsOf(parse(test))) {
       if (use.computed) continue
@@ -637,23 +639,29 @@ function testCouplingSection() {
   }
 
   const lines = []
-  const totals = { tests: 0, rootOnly: 0, private: 0 }
+  const totals = { tests: 0, domain: 0, private: 0 }
   for (const name of capabilities) {
     const directory = path.join(moduleRoot, name)
-    const coupled = tests
+    const classed = tests
       .get(name)
       .sort(compare)
-      .map((test) => ({ test, files: privateFilesOf(test, directory) }))
-      .filter(({ files }) => files.length > 0)
-    const count = tests.get(name).length
+      .map((test) => {
+        const files = importedFilesOf(test, directory)
+        const isDomain = (file) => file.startsWith('domain/')
+        return { test, files: files.filter((file) => !isDomain(file)), domain: files.some(isDomain) }
+      })
+    const coupled = classed.filter(({ files }) => files.length > 0)
+    const domain = classed.filter(({ files, domain }) => files.length === 0 && domain).length
+    const count = classed.length
     lines.push(
-      posixOf(directory) + ': ' + count + (count === 1 ? ' test file, ' : ' test files, ') + (count - coupled.length) + ' import only root surfaces, ' + coupled.length + ' import private files'
+      posixOf(directory) + ': ' + count + (count === 1 ? ' test file, ' : ' test files, ') + (count - domain - coupled.length) + ' through surfaces, ' + domain + ' domain, ' + coupled.length + ' private'
     )
     for (const { test, files } of coupled) lines.push('  imports private files: ' + posixOf(test) + ' (' + files.join(', ') + ')')
     totals.tests += count
+    totals.domain += domain
     totals.private += coupled.length
   }
-  lines.push(totals.tests + (totals.tests === 1 ? ' test file: ' : ' test files: ') + (totals.tests - totals.private) + ' import only root surfaces, ' + totals.private + ' import private files')
+  lines.push(totals.tests + (totals.tests === 1 ? ' test file: ' : ' test files: ') + (totals.tests - totals.domain - totals.private) + ' through surfaces, ' + totals.domain + ' domain, ' + totals.private + ' private')
   return lines
 }
 
