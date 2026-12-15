@@ -44,7 +44,8 @@ Human docs are concise and normative:
 
 ## Maintenance
 
-Task plans under `docs/plans/` are repository records, not part of the installed contract.
+Specs under `docs/plans/` and execution plans of `/cc-tuner:run` under `docs/task-plans/` are repository
+records, not part of the installed contract.
 
 The complete change procedure is in
 [Adoption And Enforcement](./adoption-and-enforcement.md#architecture-change).

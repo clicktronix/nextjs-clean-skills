@@ -2,7 +2,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { JSDOM } from 'jsdom'
-import { fail, listFiles, root } from './_lib.mjs'
+import { fail, isUnshippedDoc, listFiles, root } from './_lib.mjs'
 
 const dom = new JSDOM('<!doctype html><html><body></body></html>')
 globalThis.window = dom.window
@@ -23,7 +23,7 @@ const docs = listFiles('docs', (file) => file.endsWith('.md')).sort()
 // second markdown file added there ships to installed users. Naming one file walked exactly one
 // file no matter what the mirror actually carried.
 const rulesDocs = listFiles('rules', (file) => file.endsWith('.md')).sort()
-const shipped = [...docs.filter(file => !/^docs\/(task-)?plans\//.test(file)), ...rulesDocs].map((file) => `${PLUGIN}/${file}`)
+const shipped = [...docs.filter(file => !isUnshippedDoc(file)), ...rulesDocs].map((file) => `${PLUGIN}/${file}`)
 // plugins/nextjs-clean-skills/workflows/README.md links into docs/ and rules/; unchecked, a renamed
 // section there would rot silently like any other doc in this repo.
 const files = ['README.md', `${PLUGIN}/workflows/README.md`, ...docs, ...rulesDocs, ...shipped]
@@ -186,7 +186,7 @@ for (const file of files) {
 
 const docsIndex = fs.readFileSync(path.join(root, 'docs/README.md'), 'utf8')
 for (const file of docs) {
-  if (file === 'docs/README.md' || /^docs\/(task-)?plans\//.test(file)) continue
+  if (file === 'docs/README.md' || isUnshippedDoc(file)) continue
   const relative = `./${path.basename(file)}`
   if (!docsIndex.includes(`](${relative})`)) {
     errors.push(`docs/README.md does not link ${relative}`)

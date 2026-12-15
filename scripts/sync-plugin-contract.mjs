@@ -11,7 +11,7 @@
 // and ../rules/ because rules/ is copied alongside.
 import fs from 'node:fs'
 import path from 'node:path'
-import { fail, listFiles, root } from './_lib.mjs'
+import { fail, isUnshippedDoc, listFiles, root } from './_lib.mjs'
 
 const PLUGIN = 'plugins/nextjs-clean-skills'
 const BLOB = 'https://github.com/clicktronix/nextjs-clean-skills/blob/main'
@@ -34,7 +34,7 @@ const rewrite = (text) =>
 // the target as a set, and omitting one silently would break the checks it defines.
 const DOC_ASSETS = /\.(md|png|svg|jpg|jpeg|gif|webp)$/
 const sources = [
-  ...listFiles('docs', (file) => DOC_ASSETS.test(file) && !/^docs\/(task-)?plans\//.test(file)),
+  ...listFiles('docs', (file) => DOC_ASSETS.test(file) && !isUnshippedDoc(file)),
   ...listFiles('rules', () => true),
 ].sort()
 
