@@ -338,6 +338,61 @@ try {
       ['app/(shell)/var-a', 'app/(shell)/var-b', 'app/(shell)/var-c', 'app/(shell)/var-d', 'app/(shell)/var-e', 'app/(shell)/var-f']
     )
     expectReport(
+      'a destructured binding is matched by the member it reads, not by its local spelling',
+      {
+        [ROUTE + 'ren-a/_components/renamed.tsx']: "const { createContext: make } = require('react')\nexport const Ctx = make(null)\n",
+        [ROUTE + 'ren-b/_components/format.tsx']:
+          "const { format: createContext } = require('./format.cjs')\nexport const out = (value: number) => createContext(value)\n",
+        [ROUTE + 'ren-c/_components/awaited.tsx']:
+          "export const load = async () => {\n  const { createContext: make } = await import('react')\n  return make(null)\n}\n",
+        [ROUTE + 'ren-d/_components/nested.tsx']:
+          "const { hooks: { useQuery: query } } = require('lib')\nexport const q = () => query({})\n",
+        [ROUTE + 'ren-e/_components/defaulted.tsx']:
+          "const { createContext: make = () => 0 } = require('react')\nexport const Ctx = make(null)\n",
+        [ROUTE + 'ren-f/_components/namespace.tsx']:
+          "import * as React from 'react'\nconst { createContext: make } = React\nexport const Ctx = make(null)\n",
+        [ROUTE + 'ren-g/_components/member.tsx']: "const make = require('react').createContext\nexport const Ctx = make(null)\n",
+        [ROUTE + 'ren-h/_components/tuple.tsx']:
+          "const [createContext] = require('./tuple.cjs')\nexport const out = () => createContext(1)\n",
+        [ROUTE + 'ren-i/_components/computed.tsx']:
+          "const key = 'format'\nconst { [key]: createContext } = require('./format.cjs')\nexport const out = () => createContext(1)\n",
+        [ROUTE + 'ren-j/_components/member-other.tsx']:
+          "const createContext = require('./format.cjs').format\nexport const out = () => createContext(1)\n",
+      },
+      [
+        'provider: app/(shell)/ren-a/_components/renamed.tsx',
+        'provider: app/(shell)/ren-c/_components/awaited.tsx',
+        'query-hook: app/(shell)/ren-d/_components/nested.tsx',
+        'provider: app/(shell)/ren-e/_components/defaulted.tsx',
+        'provider: app/(shell)/ren-f/_components/namespace.tsx',
+        'provider: app/(shell)/ren-g/_components/member.tsx',
+      ],
+      ['app/(shell)/ren-b:', 'app/(shell)/ren-h:', 'app/(shell)/ren-i:', 'app/(shell)/ren-j:']
+    )
+    expectReport(
+      'a binding of the global fetch stays a fetch call, a local one of the same spelling does not',
+      {
+        [ROUTE + 'glob-a/_components/destructured.tsx']: "const { fetch } = globalThis\nexport const load = () => fetch('/records')\n",
+        [ROUTE + 'glob-b/_components/member.tsx']: "const fetch = globalThis.fetch\nexport const load = () => fetch('/records')\n",
+        [ROUTE + 'glob-c/_components/renamed.tsx']: "const { fetch: get } = window\nexport const load = () => get('/records')\n",
+        [ROUTE + 'glob-d/_components/aliased.tsx']:
+          "const root = self\nexport const load = () => root.fetch('/records')\nexport const get = root.fetch\n",
+        [ROUTE + 'glob-e/_components/local.tsx']:
+          "export const load = (window: { fetch: (url: string) => void }) => window.fetch('/records')\n",
+        [ROUTE + 'glob-f/_components/props.tsx']:
+          "export const load = (props: { fetch: (url: string) => void }) => {\n  const { fetch } = props\n  const get = props.fetch\n  return [fetch('/a'), get('/b')]\n}\n",
+        [ROUTE + 'glob-g/_components/client.tsx']:
+          "const client = { fetch: (url: string) => url }\nexport const load = () => client.fetch('/records')\n",
+      },
+      [
+        'fetch: app/(shell)/glob-a/_components/destructured.tsx',
+        'fetch: app/(shell)/glob-b/_components/member.tsx',
+        'fetch: app/(shell)/glob-c/_components/renamed.tsx',
+        'fetch: app/(shell)/glob-d/_components/aliased.tsx',
+      ],
+      ['app/(shell)/glob-e:', 'app/(shell)/glob-f:', 'app/(shell)/glob-g:']
+    )
+    expectReport(
       'namespaced provider',
       { [ROUTE + 'work/_components/ctx.tsx']: "import * as React from 'react'\nexport const Ctx = React.createContext(null)\n" },
       ['provider']
@@ -956,6 +1011,32 @@ try {
     )
 
     // CommonJS surfaces are outside the measured scope: printed as not measured, no name judged.
+    expectReport(
+      'TypeScript CommonJS forms are CommonJS surfaces: export =, import = require() with module.exports, and a .cts file',
+      {
+        [WORK + 'ui.cts']: 'const render = () => 1\nexport = { render }\n',
+        [WORK + 'rsc.cts']: "import lib = require('./client.cjs')\nmodule.exports = lib\n",
+        [WORK + 'client.cjs']: 'module.exports = { draw: 1 }\n',
+        [WORK + 'actions.ts']: 'const api = { call: 1 }\nexport = api\n',
+        [WORK + 'query-cache.ts']: "import lib = require('./client.cjs')\nexport const wrapped = lib\n",
+        [ROUTE + 'x7/page.tsx']: "import { wrapped } from '@/modules/work-items/query-cache'\nexport default () => wrapped\n",
+      },
+      [
+        'modules/work-items/ui.cts: not measured: CommonJS surface',
+        'modules/work-items/rsc.cts: not measured: CommonJS surface',
+        'modules/work-items/actions.ts: not measured: CommonJS surface',
+        'modules/work-items/client.cjs: not measured: CommonJS surface',
+        'unmeasured: 0 imports',
+      ],
+      ['unconsumed: default', 'unmeasured: 1', 'unmeasured: 2'],
+      {
+        'modules/work-items/ui.cts': {},
+        'modules/work-items/rsc.cts': {},
+        'modules/work-items/actions.ts': {},
+        'modules/work-items/client.cjs': {},
+        'modules/work-items/query-cache.ts': { outside: ['wrapped'] },
+      }
+    )
     expectReport(
       'a CommonJS surface is not measured and none of its names is judged, an ESM surface beside it is',
       {

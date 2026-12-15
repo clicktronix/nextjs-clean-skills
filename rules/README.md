@@ -131,7 +131,10 @@ It prints three sections. Line counts are context; no count is a threshold.
   file of a route segment. A route is listed when another route's subtree imports its private code
   (the primary marker, which no lint rule sees), or when that code calls `createContext`,
   `useQuery`, `useSuspenseQuery`, `useInfiniteQuery`, `useMutation` or `fetch`, or holds
-  `'use server'` in a prologue or a function body. Private code of an ancestor route (a root or
+  `'use server'` in a prologue or a function body. A call is matched by the member it reads, not by the
+  local spelling: `const { createContext: make } = require('react')` makes `make()` a marker, and
+  `const { format: createContext } = require('./format.cjs')` makes `createContext()` none; a
+  `fetch` bound from `globalThis`, `window` or `self` is still `fetch`, a local one is not. Private code of an ancestor route (a root or
   group `_` folder) imported by two or more distinct child subtrees is marked `hoisted`: it is reuse
   kept above the routes. The same call markers inside convention files (`page.tsx`, `layout.tsx`,
   `route.ts`) are printed on an `in convention files` line of their own. A `@slot` segment and an
@@ -147,8 +150,8 @@ It prints three sections. Line counts are context; no count is a threshold.
   `import()` statement, and an unresolvable one is unmeasured; `export { api }` of a namespace or a
   pending `import()` lets it escape. A `server.d.ts` beside `server.js` is the same surface, its
   type exports included (`.d.mts` goes with `.mjs`, `.d.cts` with `.cjs`); two implementation files
-  of one name, such as `server.mjs` and `server.ts`, are two surfaces. CommonJS surfaces are not measured: a `.cjs` surface, or a file that assigns `exports` or
-  `module.exports` without ES module syntax, is printed as `not measured: CommonJS surface`, none of its names is
+  of one name, such as `server.mjs` and `server.ts`, are two surfaces. CommonJS surfaces are not measured: a `.cjs` surface, a TypeScript `export =`, or a file that assigns `exports` or
+  `module.exports` without ES module syntax (`import x = require()` is not ES module syntax), is printed as `not measured: CommonJS surface`, none of its names is
   judged, and a default import or `require` of it changes no classification. Dot-directories are not walked, except a route segment under `appRoot` such
   as `app/.well-known`; build output and caches are skipped by name. Names of `actions.ts` and `query-cache.ts` consumed only by their
   own capability are not flagged, because the contract routes them inward; they are printed as a
