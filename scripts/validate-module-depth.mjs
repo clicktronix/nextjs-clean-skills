@@ -810,6 +810,62 @@ try {
     project = sandbox
     appDirectory = 'src/app'
 
+
+    // Test coupling: per capability, test files that cross only root surfaces and test files that import private files.
+    expectReport(
+      'test files that import only root surfaces, and those that import private files',
+      {
+        [WORK + 'server.ts']: 'export const a = 1\n',
+        [WORK + 'ui.ts']: 'export type U = string\n',
+        [WORK + 'actions.ts']: 'export const save = 1\n',
+        [WORK + 'lib/helper.ts']: 'export const helper = 1\n',
+        [WORK + 'lib/shape.ts']: 'export type Shape = string\n',
+        'src/modules/billing/server.ts': 'export const b = 1\n',
+        'src/modules/billing/lib/secret.ts': 'export const secret = 1\n',
+        [WORK + 'server.test.ts']: "import { a } from './server'\nimport { b } from '@/modules/billing/server'\nexport const t = [a, b]\n",
+        [WORK + 'ui.test.tsx']: "import type { U } from '@/modules/work-items/ui'\nexport type T = U\n",
+        [WORK + '__tests__/mixed.ts']: "import { a } from '../server'\nimport { support } from './support'\nexport const m = [a, support]\n",
+        [WORK + '__tests__/support.ts']: 'export const support = 1\n',
+        [WORK + 'lib/helper.test.ts']: "import { helper } from './helper'\nexport const h = helper\n",
+        [WORK + 'actions.test.ts']: "import { save } from './actions'\nimport { helper } from './lib/helper'\nexport const s = [save, helper]\n",
+        [WORK + '__tests__/by-alias.test.ts']:
+          "import type { Shape } from '@/modules/work-items/lib/shape'\nimport { secret } from '@/modules/billing/lib/secret'\nexport type X = [Shape, typeof secret]\n",
+        [WORK + 'tests/flow.ts']: "import { helper } from '../lib/helper'\nexport const f = helper\n",
+        'src/modules/billing/server.test.ts': "import { b } from './server'\nexport const bt = b\n",
+        'src/modules/billing/lib/secret.test.ts': "import { secret } from './secret'\nexport const st = secret\n",
+        [ROUTE + 'x/page.tsx']: 'export default () => null\n',
+        [ROUTE + 'x/page.test.tsx']: "import { helper } from '@/modules/work-items/lib/helper'\nexport const p = helper\n",
+        'src/shared/thing.test.ts': "import { helper } from '@/modules/work-items/lib/helper'\nexport const th = helper\n",
+      },
+      [
+        '== test coupling ==',
+        'modules/work-items: 8 test files, 4 import only root surfaces, 4 import private files',
+        '  imports private files: modules/work-items/__tests__/by-alias.test.ts (lib/shape.ts)',
+        '  imports private files: modules/work-items/actions.test.ts (lib/helper.ts)',
+        '  imports private files: modules/work-items/lib/helper.test.ts (lib/helper.ts)',
+        '  imports private files: modules/work-items/tests/flow.ts (lib/helper.ts)',
+        'modules/billing: 2 test files, 1 import only root surfaces, 1 import private files',
+        '  imports private files: modules/billing/lib/secret.test.ts (lib/secret.ts)',
+        '10 test files: 5 import only root surfaces, 5 import private files',
+      ],
+      [
+        'imports private files: modules/work-items/server.test.ts',
+        'imports private files: modules/work-items/ui.test.tsx',
+        'imports private files: modules/work-items/__tests__/mixed.ts',
+        'imports private files: modules/work-items/__tests__/support.ts',
+        'imports private files: modules/billing/server.test.ts',
+        'page.test.tsx (',
+        'thing.test.ts (',
+      ]
+    )
+    expectReport(
+      'a capability without tests',
+      {
+        [WORK + 'server.ts']: 'export const a = 1\n',
+        [ROUTE + 'y/page.tsx']: 'export default () => null\n',
+      },
+      ['modules/work-items: 0 test files, 0 import only root surfaces, 0 import private files', '0 test files: 0 import only root surfaces, 0 import private files']
+    )
     // A walk over nothing is not a pass.
     const noApp = run()
     errorRuns += 1

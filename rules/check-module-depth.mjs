@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Advisory report, not a gate: where route-private code carries behaviour that a capability
-// would own, and which names of a capability surface nobody outside it reads. Sizes are
-// context only; no count or line total is a threshold.
+// would own, which names of a capability surface nobody outside it reads, and which capability
+// tests import private files. Sizes are context only; no count or line total is a threshold.
 // See designing-architecture/references/placement/capability-granularity.md.
 import fs from 'node:fs'
 import path from 'node:path'
@@ -602,9 +602,65 @@ function surfaceConsumptionSection() {
   return lines
 }
 
+// A test of a capability is a development file inside it. It is coupled to private code when it
+// imports a production file of its own capability that is not a root surface; a root surface of
+// any capability, a test helper and another capability's files do not count against it.
+function testCouplingSection() {
+  const publicSurfaces = new Set(paths.contract.publicSurfaces)
+  const capabilities = fs
+    .readdirSync(moduleRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !isIgnoredDirectory(moduleRoot, entry.name))
+    .map((entry) => entry.name)
+    .sort(compare)
+  const tests = new Map(capabilities.map((name) => [name, []]))
+  for (const { file, development } of inventory) {
+    const parts = development ? relativeParts(moduleRoot, file) : null
+    if (parts && parts.length > 1 && tests.has(parts[0])) tests.get(parts[0]).push(file)
+  }
+
+  const privateFilesOf = (test, directory) => {
+    const found = new Set()
+    for (const use of importsOf(parse(test))) {
+      if (use.computed) continue
+      for (const resolved of resolveEdgeTargets(paths, test, use.specifier, { typeOnly: use.typeOnly })) {
+        for (const candidate of resolved.ambiguous ?? (resolved.file ? [resolved.file] : [])) {
+          const target = sourceTarget(candidate)
+          const parts = target && relativeParts(directory, target)
+          if (!parts || parts.length === 0) continue
+          const rootSurface = parts.length === 1 && publicSurfaces.has(parts[0].replace(SOURCE_FILE, ''))
+          const development = isDevelopmentArtifactFile(parts.at(-1)) || parts.slice(0, -1).some(isDevelopmentArtifactDirectory)
+          if (!rootSurface && !development) found.add(parts.join('/'))
+        }
+      }
+    }
+    return [...found].sort(compare)
+  }
+
+  const lines = []
+  const totals = { tests: 0, rootOnly: 0, private: 0 }
+  for (const name of capabilities) {
+    const directory = path.join(moduleRoot, name)
+    const coupled = tests
+      .get(name)
+      .sort(compare)
+      .map((test) => ({ test, files: privateFilesOf(test, directory) }))
+      .filter(({ files }) => files.length > 0)
+    const count = tests.get(name).length
+    lines.push(
+      posixOf(directory) + ': ' + count + (count === 1 ? ' test file, ' : ' test files, ') + (count - coupled.length) + ' import only root surfaces, ' + coupled.length + ' import private files'
+    )
+    for (const { test, files } of coupled) lines.push('  imports private files: ' + posixOf(test) + ' (' + files.join(', ') + ')')
+    totals.tests += count
+    totals.private += coupled.length
+  }
+  lines.push(totals.tests + (totals.tests === 1 ? ' test file: ' : ' test files: ') + (totals.tests - totals.private) + ' import only root surfaces, ' + totals.private + ' import private files')
+  return lines
+}
+
 const sections = [
   { title: 'route-private behaviour', lines: routePrivateSection() },
   { title: 'surface consumption', lines: surfaceConsumptionSection() },
+  { title: 'test coupling', lines: testCouplingSection() },
 ]
 
 console.log('module depth advice (sizes are context, never a threshold)')
