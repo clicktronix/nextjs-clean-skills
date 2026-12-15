@@ -57,6 +57,15 @@ Delivers: the installed plugin carries the new rule and docs, evidence records t
 Evidence: npm run validate → rules install ok (fresh install, resolvable links, AGENTS.md pointer, idempotent update, stale contract reported, lint and checker run) @ d57731e
 Sample: clicktronix/personal-os#1 comment 7745469298 — 10 names and 5 routes, no false positive
 
+## Slice 5 — Test coupling report
+Blocked by: 4
+Owned paths: rules/check-module-depth.mjs, scripts/validate-module-depth.mjs
+Deciding check: node scripts/validate-module-depth.mjs
+Delivers: the same run lists, per capability, test files that cross only root surfaces and test files that import private files, naming the latter
+
+- [ ] Section 3 counts test files per capability by what they import: only root surfaces vs private files of that capability
+- [ ] Private importers are listed; a test outside every capability is not counted
+
 ## Verify
 - [ ] Full validation and the acceptance criteria of the spec
 
