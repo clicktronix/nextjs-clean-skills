@@ -24,10 +24,12 @@ Owned paths: rules/check-module-depth.mjs, scripts/validate-module-depth.mjs
 Deciding check: node scripts/validate-module-depth.mjs
 Delivers: the same run prints every surface name as consumed outside, consumed only by its capability, or unconsumed, and lists unmeasured imports
 
-- [ ] Named, type-only, re-export, dynamic import read by name, typeof import and namespace forms consume a name, by alias and relative path
-- [ ] A name used only by a test or story is unconsumed; own-only names of actions.ts and query-cache.ts are not flagged
-- [ ] An unresolvable import is printed as unmeasured and leaves its target unflagged
-- [ ] Mutation: with the test-file exclusion removed, the validator says a name imported only by a test was not reported as unconsumed
+- [x] Named, type-only, re-export, dynamic import read by name, typeof import and namespace forms consume a name, by alias and relative path
+- [x] A name used only by a test or story is unconsumed; own-only names of actions.ts and query-cache.ts are not flagged
+- [x] An unresolvable import is printed as unmeasured and leaves its target unflagged
+- [x] Mutation: with the test-file exclusion removed, the validator says a name imported only by a test was not reported as unconsumed
+Evidence: node scripts/validate-module-depth.mjs → module depth tool ok (33 report cases, 3 configuration failures) @ 594a299
+Mutation: test-file exclusion removed → "testOnly was not reported as unconsumed in modules/work-items/server.ts"; restored byte-identical
 
 ## Slice 3 — Contract, skills and scenarios state the three rules
 Blocked by: 2
