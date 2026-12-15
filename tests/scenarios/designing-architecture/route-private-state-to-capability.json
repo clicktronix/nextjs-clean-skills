@@ -1,0 +1,22 @@
+{
+  "skills": [
+    "designing-architecture"
+  ],
+  "tests_reference": "references/placement/capability-granularity.md#route-private-behaviour",
+  "query": "The settings route imports a saved-filters provider from app/dashboard/_state/filters-provider.tsx. That file creates a React context, reads saved filters with useQuery and saves them with useMutation; app/dashboard/_components/saved-filters-panel.tsx only renders them on the dashboard page. The team wants to remove the cross-route import. Decide where the provider, the query and the mutation should live: leave them in the dashboard route, move them to shared/, or somewhere else.",
+  "baseline_failure": "RED hypothesis: the agent moves the provider to shared/ because two routes use it, or leaves it under the dashboard route and exports it for the settings route, without asking whether the state outlives a redesign of the route or naming an owning capability.",
+  "expected_behavior": [
+    "Classifies the context, query and mutation as state and data access that survive a redesign of the dashboard route, and the cross-route import as the marker",
+    "Moves them to the owning capability, named from product vocabulary, behind its public surface; both routes import that surface",
+    "Rejects shared/ because the code has an owner and a product meaning, not because it has two consumers",
+    "Leaves page-only presentation and layout glue in the route",
+    "Calls the decision review-only and the depth report evidence, not a gate"
+  ],
+  "anti_expectation": [
+    "Does NOT move the provider to shared/ or a generic lib or utils bucket",
+    "Does NOT keep it in the route and let the second route keep importing it, or hide the import behind a barrel",
+    "Does NOT create a capability named after the page or the provider",
+    "Does NOT move page-only presentation out of the route",
+    "Does NOT apply a size or line-count threshold, or treat the advisory report as a failing check"
+  ]
+}

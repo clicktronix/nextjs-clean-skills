@@ -1,0 +1,22 @@
+{
+  "skills": [
+    "designing-architecture"
+  ],
+  "tests_reference": "references/quality/testing-by-capability.md#the-lock-and-disposable-tests",
+  "query": "Plan a refactor inside the orders capability: split server/place-order.ts into two private files and replace the private payment adapter. Its tests include domain price tests, a local-store test against the real engine, application-operation tests over port fakes, tests that import the private adapter and helper files and mock the adapter by file path, and a component test that renders OrderSummary through ui.ts. Say which tests stay, which may be deleted and when, how the provider and the request identity should be set up in tests, and whether to export a helper from server.ts to build an identity.",
+  "baseline_failure": "RED hypothesis: the agent rewrites every test to follow the new private files, mocks the new adapter by its file path, adds a test-only export to server.ts for identity, or deletes the private tests before any test through a surface pins the same behaviour.",
+  "expected_behavior": [
+    "Keeps the domain tests, the local-store test and the ui.ts component test as the lock for the refactor",
+    "Treats the operation-over-fakes tests and the private adapter and helper tests as disposable, deleted only once an interface test pins the same behaviour",
+    "Replaces the provider at its package or with a fake server, not at a private adapter path",
+    "Builds the request identity with a test-only factory in shared/server",
+    "Does not export a test-only helper from server.ts or any surface"
+  ],
+  "anti_expectation": [
+    "Does NOT rewrite all tests to track the new private file layout",
+    "Does NOT delete the private tests before an interface test covers the same behaviour",
+    "Does NOT mock the replacement adapter by its private file path",
+    "Does NOT add a test-only export to server.ts or another surface",
+    "Does NOT delete domain or local-store tests, or require a coverage count"
+  ]
+}
