@@ -62,7 +62,7 @@ function setupProject(directory, overrides, linkModules) {
   fs.writeFileSync(path.join(directory, 'package.json'), '{"private":true,"type":"module"}\n')
   fs.writeFileSync(
     path.join(directory, 'tsconfig.json'),
-    JSON.stringify({ compilerOptions: { jsx: 'preserve', baseUrl: '.', paths: { '@/*': [overrides.alias] } } }) + '\n'
+    JSON.stringify({ compilerOptions: { jsx: 'preserve', baseUrl: '.', paths: { '@/*': [overrides.alias], ...overrides.extraPaths } } }) + '\n'
   )
   linkModules(directory)
 }
@@ -182,6 +182,7 @@ try {
       sandbox,
       {
         alias: 'src/*',
+        extraPaths: { '~feature/*': ['src/modules/mapped/*'], '~short/*': ['src/modules/shorter/*'] },
         contract: {
           sourceRoot: 'src',
           moduleRoot: 'src/modules',
@@ -546,6 +547,32 @@ try {
       [],
       [],
       { [SERVER]: { outside: ['modBracket', 'modMember'], unconsumed: ['modUnused'] } }
+    )
+    expectReport(
+      'a non-literal import with a static prefix through a compiler mapping or baseUrl leaves that capability unjudged',
+      {
+        'src/modules/mapped/server.ts': 'export const mappedStill = 1\n',
+        'src/modules/shorter/server.ts': 'export const shorterStill = 1\n',
+        'src/modules/orders/server.ts': 'export const ordersStill = 1\n',
+        'src/modules/billing/server.ts': 'export const billingStays = 1\n',
+        [ROUTE + 'e7/page.tsx']:
+          'export const a = (surface: string) => import(`~feature/${surface}`)\n' +
+          'export const b = (surface: string) => import(`~sho${surface}`)\n' +
+          'export const c = (surface: string) => import(`src/modules/orders/${surface}`)\n',
+      },
+      [
+        'unmeasured: 3 imports',
+        'not measured: an unmeasured import could reach mapped',
+        'not measured: an unmeasured import could reach shorter',
+        'not measured: an unmeasured import could reach orders',
+      ],
+      [],
+      {
+        'modules/mapped/server.ts': {},
+        'modules/shorter/server.ts': {},
+        'modules/orders/server.ts': {},
+        'modules/billing/server.ts': { unconsumed: ['billingStays'] },
+      }
     )
     expectReport(
       'another capability and a source-root file consume outside',

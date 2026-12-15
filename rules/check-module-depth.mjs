@@ -503,7 +503,7 @@ function exportsOf(file, seen = new Set()) {
         const targets = resolveEdgeTargets(paths, file, specifier, { typeOnly: statement.isTypeOnly })
         const target = targets.length === 1 && targets[0].file ? sourceTarget(targets[0].file) : null
         if (!target) {
-          unmeasured.push({ importer: file, specifier, reach: [], prefix: null })
+          unmeasured.push({ importer: file, specifier, reach: [], prefixes: [] })
           continue
         }
         const inner = exportsOf(target, seen)
@@ -525,19 +525,39 @@ function exportsOf(file, seen = new Set()) {
 const ROUTED_INWARD = new Set(['actions', 'query-cache'])
 
 // What a computed `import()` or `require()` argument says before it varies: the text up to the
-// first part that is not a string literal, placed like a specifier. Null when nothing is fixed or
-// the prefix names a package, which no capability can be.
-function staticPrefix(argument, importer) {
+// first part that is not a string literal, placed the way a specifier of that spelling is placed:
+// relative to the importer, absolute, through a contract alias, through a `paths` mapping of the
+// project's compiler options, or through its `baseUrl`. A mapping gives one place per target. A
+// prefix shorter than a mapping's fixed part could still grow into it, and leads to its target.
+// Nothing when nothing is fixed or the prefix names a package, which no capability can be.
+function staticPrefixes(argument, importer) {
   let node = ts.skipOuterExpressions(argument)
   while (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) node = ts.skipOuterExpressions(node.left)
   const prefix = ts.isStringLiteralLike(node) ? node.text : ts.isTemplateExpression(node) ? node.head.text : ''
-  if (prefix === '') return null
-  const separator = prefix.endsWith('/') ? path.sep : ''
-  const alias = paths.importAliases.find(([name]) => prefix.startsWith(name))
-  if (prefix.startsWith('.')) return realpath(path.resolve(path.dirname(importer), prefix) + separator)
-  if (path.isAbsolute(prefix)) return realpath(path.resolve(prefix) + separator)
-  if (alias) return realpath(path.resolve(alias[1], prefix.slice(alias[0].length)) + separator)
-  return null
+  if (prefix === '') return []
+  const place = (base, text, directory = text.endsWith('/')) => realpath(path.resolve(base, text) + (directory ? path.sep : ''))
+  if (prefix.startsWith('.')) return [place(path.dirname(importer), prefix, prefix.endsWith('/'))]
+  if (path.isAbsolute(prefix)) return [place(prefix, '', prefix.endsWith('/'))]
+  const places = []
+  for (const [name, target] of paths.importAliases) {
+    if (prefix.startsWith(name)) places.push(place(target, prefix.slice(name.length), prefix.endsWith('/')))
+    else if (name.startsWith(prefix)) places.push(place(target, '', true))
+  }
+  const { baseUrl, pathsBasePath, paths: mappings = {} } = paths.compilerOptions
+  for (const [pattern, targets] of Object.entries(mappings)) {
+    const star = pattern.indexOf('*')
+    if (star === -1) continue
+    const fixed = pattern.slice(0, star)
+    for (const target of targets) {
+      const targetStar = target.indexOf('*')
+      const head = targetStar === -1 ? target : target.slice(0, targetStar)
+      const base = baseUrl ?? pathsBasePath ?? paths.projectRoot
+      if (prefix.startsWith(fixed)) places.push(place(base, targetStar === -1 ? head : head + prefix.slice(fixed.length)))
+      else if (fixed.startsWith(prefix)) places.push(place(base, head))
+    }
+  }
+  if (baseUrl) places.push(place(baseUrl, prefix))
+  return places
 }
 
 const describeComputed = ({ call, argument }) => call + '(' + argument.getText().replace(/\s+/g, ' ').slice(0, 60) + ')'
@@ -569,7 +589,7 @@ function surfaceConsumptionSection() {
     const from = capabilityOf(importer)
     for (const use of importsOf(parse(importer))) {
       if (use.computed) {
-        unmeasured.push({ importer, specifier: describeComputed(use.computed), reach: [], prefix: staticPrefix(use.computed.argument, importer) })
+        unmeasured.push({ importer, specifier: describeComputed(use.computed), reach: [], prefixes: staticPrefixes(use.computed.argument, importer) })
         continue
       }
       const targets = []
@@ -583,7 +603,7 @@ function surfaceConsumptionSection() {
         }
       }
       if (reach.length > 0) {
-        unmeasured.push({ importer, specifier: use.specifier, reach, prefix: null })
+        unmeasured.push({ importer, specifier: use.specifier, reach, prefixes: [] })
         continue
       }
       for (const target of targets) {
@@ -598,9 +618,9 @@ function surfaceConsumptionSection() {
 
   // A capability an unmeasured import could name is not judged: the import may be the consumer. A
   // computed specifier could name it only through a fixed prefix that leads into it or towards it.
-  const reaches = (directory, { reach, prefix }) =>
+  const reaches = (directory, { reach, prefixes }) =>
     reach.some((file) => relativeParts(directory, file)) ||
-    (prefix !== null && (relativeParts(directory, prefix) !== null || (directory + path.sep).startsWith(prefix)))
+    prefixes.some((prefix) => relativeParts(directory, prefix) !== null || (directory + path.sep).startsWith(prefix))
   const unjudged = new Set(
     [...surfaces.values()]
       .filter(({ capability }) => unmeasured.some((entry) => reaches(path.join(moduleRoot, capability), entry)))
