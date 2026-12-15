@@ -376,7 +376,7 @@ function valueReads(start, promise = false) {
     return ts.isStringLiteralLike(key) ? new Set([key.text]) : ALL
   }
   if (ts.isQualifiedName(parent) && parent.left === node) return new Set([parent.right.text])
-  if (bound && !ts.isIdentifier(parent.name) && !isExportedVariable(parent)) return patternReads(parent.name)
+  if (bound && !ts.isIdentifier(parent.name)) return patternReads(parent.name)
   return ALL
 }
 
@@ -425,8 +425,15 @@ function importsOf(parsed) {
     const bare = node && ts.skipOuterExpressions(node)
     return bare && ts.isStringLiteralLike(bare) ? bare.text : null
   }
-  const push = (specifier, typeOnly, reads) => {
-    if (specifier !== null) uses.push({ specifier, typeOnly, reads })
+  const push = (specifier, typeOnly, reads, star = false) => {
+    if (specifier !== null) uses.push({ specifier, typeOnly, reads, star })
+  }
+  // `require`, `module.require` and `module['require']`: the forms the resolver reads as an edge.
+  const isRequireTarget = (callee) => {
+    if (ts.isIdentifier(callee)) return callee.text === 'require'
+    if (!(ts.isPropertyAccessExpression(callee) || ts.isElementAccessExpression(callee))) return false
+    if (!ts.isIdentifier(callee.expression) || callee.expression.text !== 'module') return false
+    return ts.isPropertyAccessExpression(callee) ? callee.name.text === 'require' : literal(callee.argumentExpression) === 'require'
   }
   const visit = (node) => {
     if (ts.isImportDeclaration(node) && node.importClause) {
@@ -444,7 +451,7 @@ function importsOf(parsed) {
     if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
       const clause = node.exportClause
       const reads = clause && ts.isNamedExports(clause) ? new Set(clause.elements.map((element) => (element.propertyName ?? element.name).text)) : ALL
-      push(literal(node.moduleSpecifier), node.isTypeOnly, reads)
+      push(literal(node.moduleSpecifier), node.isTypeOnly, reads, !clause)
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       push(literal(node.moduleReference.expression), node.isTypeOnly, bindingReads(node.name, parsed))
@@ -457,7 +464,7 @@ function importsOf(parsed) {
     if (ts.isCallExpression(node) && node.arguments.length >= 1) {
       const callee = ts.skipOuterExpressions(node.expression)
       const loadsImport = callee.kind === ts.SyntaxKind.ImportKeyword
-      if (loadsImport || (ts.isIdentifier(callee) && callee.text === 'require' && node.arguments.length === 1)) {
+      if (loadsImport || (isRequireTarget(callee) && node.arguments.length === 1)) {
         const specifier = literal(node.arguments[0])
         if (specifier === null) uses.push({ computed: { call: loadsImport ? 'import' : 'require', argument: node.arguments[0] } })
         else push(specifier, false, loadsImport ? valueReads(node, true) : valueReads(node))
@@ -583,7 +590,8 @@ function surfaceConsumptionSection() {
         const surface = surfaces.get(target)
         if (!surface) continue
         const consumed = capabilityOf(target) === from ? surface.own : surface.outside
-        for (const name of use.reads === ALL ? surface.names : use.reads) consumed.add(name)
+        // A star re-export carries every name but the default.
+        for (const name of use.reads === ALL ? surface.names : use.reads) if (!(use.star && name === 'default')) consumed.add(name)
       }
     }
   }

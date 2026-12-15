@@ -526,6 +526,28 @@ try {
       { [SERVER]: { outside: ['deferThen', 'deferUsed'], unconsumed: ['default', 'deferUnused'] } }
     )
     expectReport(
+      'export * re-exports every name but the default',
+      {
+        [WORK + 'server.ts']: 'export const starOne = 1\nexport const starTwo = 1\nexport default 1\n',
+        [ROUTE + 'e5/route.ts']: 'export * from ' + alias + '\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['starOne', 'starTwo'], unconsumed: ['default'] } }
+    )
+    expectReport(
+      'module.require is read like require, by member and by destructuring',
+      {
+        [WORK + 'server.ts']: 'export const modMember = 1\nexport const modBracket = 1\nexport const modUnused = 1\n',
+        [ROUTE + 'e6/page.tsx']:
+          'export const a = module.require(' + alias + ').modMember\n' +
+          'export const { modBracket } = module["require"](' + alias + ')\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['modBracket', 'modMember'], unconsumed: ['modUnused'] } }
+    )
+    expectReport(
       'another capability and a source-root file consume outside',
       {
         [WORK + 'server.ts']: 'export const fromBilling = 1\nexport const fromProxy = 1\nexport const unusedF = 1\n',
