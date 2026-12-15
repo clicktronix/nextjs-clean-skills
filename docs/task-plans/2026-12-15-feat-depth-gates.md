@@ -37,22 +37,25 @@ Owned paths: docs/architecture-contract.md, docs/adoption-and-enforcement.md, ru
 Deciding check: node scripts/validate-docs.mjs && node scripts/lint-no-content-duplication.mjs && node scripts/lint-provenance.mjs && node scripts/validate-scenarios.mjs
 Delivers: an agent reading the skills learns when route-private code moves to a capability, which tests pin behaviour, and that a migration deletes a disposable test only after an interface test pins it
 
-- [ ] The route-private rule is stated once in the contract and applied in capability-granularity.md
-- [ ] testing-by-capability.md and component-testing.md name interface, domain and local-store tests as the lock, provider replacement at the package or a fake server, and a test-only identity factory
-- [ ] migrating-architecture lists check-module-depth.mjs among advisory scripts and gates deletion of a disposable test
-- [ ] Two new scenarios validate; no private provenance
+- [x] The route-private rule is stated once in the contract and applied in capability-granularity.md
+- [x] testing-by-capability.md and component-testing.md name interface, domain and local-store tests as the lock, provider replacement at the package or a fake server, and a test-only identity factory
+- [x] migrating-architecture lists check-module-depth.mjs among advisory scripts and gates deletion of a disposable test
+- [x] Two new scenarios validate; no private provenance
+Evidence: node scripts/validate-docs.mjs && node scripts/lint-no-content-duplication.mjs && node scripts/lint-provenance.mjs && node scripts/validate-scenarios.mjs → docs ok (22 files, 224 internal links, 24 diagrams) … scenarios ok (31, evidence counts match 23 architecture scenarios) @ d57731e
 
 ## Slice 4 — Mirror, evidence and adopter sample
 Blocked by: 3
-Owned paths: plugins/nextjs-clean-skills/rules, plugins/nextjs-clean-skills/docs, docs/evidence.md, scripts/sync-plugin-contract.mjs, scripts/validate-docs.mjs
+Owned paths: plugins/nextjs-clean-skills/rules, plugins/nextjs-clean-skills/docs, docs/evidence.md, scripts/sync-plugin-contract.mjs, scripts/validate-docs.mjs, rules/README.md
 Deciding check: npm run validate
 Delivers: the installed plugin carries the new rule and docs, evidence records the adopter run without its name, and the sample table is on clicktronix/personal-os#1
 
-- [ ] docs/task-plans/ stays out of the plugin mirror and validate-docs, as docs/plans/ does
-- [ ] sync-plugin-contract.mjs --check and validate-rules-install.mjs pass
-- [ ] docs/evidence.md records the adopter counts anonymously
-- [ ] The 10-name and 5-route sample holds no false positive, posted on the issue
-- [ ] npm run validate passes
+- [x] docs/task-plans/ stays out of the plugin mirror and validate-docs, as docs/plans/ does
+- [x] sync-plugin-contract.mjs --check and validate-rules-install.mjs pass
+- [x] docs/evidence.md records the adopter counts anonymously
+- [x] The 10-name and 5-route sample holds no false positive, posted on the issue
+- [x] npm run validate passes
+Evidence: npm run validate → rules install ok (fresh install, resolvable links, AGENTS.md pointer, idempotent update, stale contract reported, lint and checker run) @ d57731e
+Sample: clicktronix/personal-os#1 comment 7745469298 — 10 names and 5 routes, no false positive
 
 ## Verify
 - [ ] Full validation and the acceptance criteria of the spec
