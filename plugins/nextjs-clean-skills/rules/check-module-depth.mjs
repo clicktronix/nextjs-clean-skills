@@ -89,6 +89,7 @@ const CONVENTION_FILE = new RegExp(
 )
 const QUERY_HOOKS = new Set(['useQuery', 'useSuspenseQuery', 'useInfiniteQuery', 'useMutation'])
 const FETCH_OWNERS = new Set(['globalThis', 'window', 'self'])
+const MARKER_CALLEES = new Set(['createContext', 'fetch', ...QUERY_HOOKS])
 
 // Directories no walk enters: dependencies, build output, caches. The set is the one of
 // check-database-resources.mjs, which is its source of truth; `__tests__` is left out because a
@@ -117,8 +118,12 @@ function isRouteSegment(parent, name) {
 
 const isStructural = (parent, name) => parent === moduleRoot || isRouteSegment(parent, name)
 
+// A dot-directory is tooling, a cache or build output, except where it is a route segment:
+// `app/.well-known` is a route. The names above are skipped wherever they sit, a dot-name even
+// as a segment; the others are skipped unless they name a capability or a route.
 function isIgnoredDirectory(parent, name) {
-  if (name === 'node_modules' || name.startsWith('.')) return true
+  if (name === 'node_modules') return true
+  if (name.startsWith('.')) return IGNORED_SOURCE_DIRECTORIES.has(name) || !isRouteSegment(parent, name)
   return IGNORED_SOURCE_DIRECTORIES.has(name) && !isStructural(parent, name)
 }
 
@@ -183,16 +188,26 @@ function markersOf(parsed) {
       if (statement.expression.text === 'use server') found.add('use-server')
     }
   }
-  // A name imported under another spelling is matched by the name it was imported as.
-  const importedAs = new Map()
+  // A callee is matched through the binding it resolves to: the name an import was imported as, no
+  // name when a parameter or a local function of the same spelling shadows it, else its own spelling
+  // (a global, or a name bound from a `require`). Only a spelling that an import could rename to a
+  // marker, or that is a marker itself, asks the checker.
+  const importedNames = new Set()
   for (const statement of parsed.statements) {
     const bindings = ts.isImportDeclaration(statement) && statement.importClause?.namedBindings
-    if (!bindings || !ts.isNamedImports(bindings)) continue
-    for (const element of bindings.elements) importedAs.set(element.name.text, (element.propertyName ?? element.name).text)
+    if (bindings && ts.isNamedImports(bindings)) for (const element of bindings.elements) importedNames.add(element.name.text)
+  }
+  const boundName = (identifier) => {
+    if (!MARKER_CALLEES.has(identifier.text) && !importedNames.has(identifier.text)) return identifier.text
+    let declaration = checkerOf(parsed).getSymbolAtLocation(identifier)?.declarations?.[0]
+    if (declaration && ts.isImportSpecifier(declaration)) return (declaration.propertyName ?? declaration.name).text
+    while (declaration && ts.isBindingElement(declaration)) declaration = declaration.parent.parent
+    const shadowed = declaration && (ts.isParameter(declaration) || ts.isFunctionDeclaration(declaration) || ts.isClassDeclaration(declaration))
+    return shadowed ? null : identifier.text
   }
   const calleeName = (callee) => {
     const bare = ts.skipOuterExpressions(callee)
-    if (ts.isIdentifier(bare)) return { name: importedAs.get(bare.text) ?? bare.text, owner: null }
+    if (ts.isIdentifier(bare)) return { name: boundName(bare), owner: null }
     if (ts.isPropertyAccessExpression(bare)) {
       const owner = ts.skipOuterExpressions(bare.expression)
       return { name: bare.name.text, owner: ts.isIdentifier(owner) ? owner.text : undefined }
@@ -368,6 +383,8 @@ const isExportedVariable = (declaration) =>
 function valueReads(start, promise = false) {
   const node = outermost(start)
   const parent = node.parent
+  // A statement, or `void`, drops the value: the module was loaded for its effects and no name is read.
+  if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return new Set()
   if (ts.isAwaitExpression(parent) && promise) return valueReads(parent)
   if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
     if (!promise) return new Set([parent.name.text])
@@ -407,19 +424,23 @@ function bindingReads(declaration, scope, promise = false) {
   try {
     const checker = checkerOf(declaration.getSourceFile())
     const symbol = checker.getSymbolAtLocation(declaration)
-    const refersTo = (node) =>
-      (ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
-        ? checker.getShorthandAssignmentValueSymbol(node.parent)
-        : checker.getSymbolAtLocation(node)) === symbol
+    // The name of an export specifier is the exported spelling, not a use; its local name, when the
+    // list has no `from`, resolves through the specifier to the binding it exports.
+    const refersTo = (node) => {
+      const parent = node.parent
+      if (ts.isShorthandPropertyAssignment(parent) && parent.name === node) return checker.getShorthandAssignmentValueSymbol(parent) === symbol
+      if (ts.isExportSpecifier(parent)) {
+        return !parent.parent.parent.moduleSpecifier && (parent.propertyName ?? parent.name) === node && checker.getExportSpecifierLocalTargetSymbol(parent) === symbol
+      }
+      return checker.getSymbolAtLocation(node) === symbol
+    }
     let reads = new Set()
     const visit = (node) => {
       if (reads === ALL) return
       if (ts.isIdentifier(node) && node.text === declaration.text && node !== declaration && refersTo(node)) {
         const parent = node.parent
-        if (ts.isShorthandPropertyAssignment(parent)) reads = ALL
-        else if (ts.isExportSpecifier(parent)) {
-          if (!parent.parent.parent.moduleSpecifier && (parent.propertyName ?? parent.name) === node) reads = ALL
-        } else reads = union(reads, valueReads(node, promise))
+        if (ts.isShorthandPropertyAssignment(parent) || ts.isExportSpecifier(parent)) reads = ALL
+        else reads = union(reads, valueReads(node, promise))
       }
       ts.forEachChild(node, visit)
     }
@@ -443,11 +464,12 @@ function importsOf(parsed) {
   }
   const isRequireTarget = (callee) => requireTarget(callee, literal)
   const visit = (node) => {
-    if (ts.isImportDeclaration(node) && node.importClause) {
+    // Every import form is a use, even one that names nothing: `import './x'` loads the module.
+    if (ts.isImportDeclaration(node)) {
       const clause = node.importClause
-      const bindings = clause.namedBindings
-      let reads = new Set(clause.name ? ['default'] : [])
-      let typeOnly = clause.isTypeOnly
+      const bindings = clause?.namedBindings
+      let reads = new Set(clause?.name ? ['default'] : [])
+      let typeOnly = Boolean(clause?.isTypeOnly)
       if (bindings && ts.isNamespaceImport(bindings)) reads = union(reads, bindingReads(bindings.name, parsed))
       else if (bindings) {
         reads = union(reads, new Set(bindings.elements.map((element) => (element.propertyName ?? element.name).text)))
@@ -524,6 +546,54 @@ function exportsOf(file, seen = new Set()) {
       } else if (statement.name && ts.isIdentifier(statement.name)) names.add(statement.name.text)
     }
   }
+  // CommonJS names are the statically spelled ones: `exports.x =`, `module.exports.x =`, a literal
+  // `module.exports = { … }` and `Object.defineProperty(exports, 'x', …)`. Any other assignment to
+  // `module.exports` is a whole value whose names are not known.
+  const bare = (node) => ts.skipOuterExpressions(node)
+  const isModuleExports = (node) => {
+    const access = bare(node)
+    return ts.isPropertyAccessExpression(access) && access.name.text === 'exports' && ts.isIdentifier(bare(access.expression)) && bare(access.expression).text === 'module'
+  }
+  const isExportsObject = (node) => (ts.isIdentifier(bare(node)) ? bare(node).text === 'exports' : isModuleExports(node))
+  const memberName = (access) => {
+    const key = ts.isElementAccessExpression(access) ? bare(access.argumentExpression) : access.name
+    return ts.isIdentifier(key) || ts.isStringLiteralLike(key) ? key.text : null
+  }
+  const whole = () => unmeasured.push({ importer: file, specifier: 'module.exports', reach: [], prefixes: [] })
+  const visit = (node) => {
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const left = bare(node.left)
+      if ((ts.isPropertyAccessExpression(left) || ts.isElementAccessExpression(left)) && isExportsObject(left.expression)) {
+        const name = memberName(left)
+        if (name !== null) names.add(name)
+        else whole()
+      } else if (isModuleExports(left)) {
+        const value = bare(node.right)
+        if (!ts.isObjectLiteralExpression(value)) {
+          names.add('default')
+          whole()
+        } else {
+          for (const property of value.properties) {
+            const key = property.name
+            if (ts.isSpreadAssignment(property) || !key || !(ts.isIdentifier(key) || ts.isStringLiteralLike(key))) whole()
+            else names.add(key.text)
+          }
+        }
+      }
+    }
+    if (ts.isCallExpression(node) && node.arguments.length >= 2) {
+      const callee = bare(node.expression)
+      const define =
+        ts.isPropertyAccessExpression(callee) && callee.name.text === 'defineProperty' && ts.isIdentifier(bare(callee.expression)) && bare(callee.expression).text === 'Object'
+      if (define && isExportsObject(node.arguments[0])) {
+        const key = bare(node.arguments[1])
+        if (ts.isStringLiteralLike(key)) names.add(key.text)
+        else whole()
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(parsed)
   return { names, unmeasured }
 }
 
@@ -545,26 +615,49 @@ function staticPrefixes(argument, importer) {
   const place = (base, text, directory = text.endsWith('/')) => realpath(path.resolve(base, text) + (directory ? path.sep : ''))
   if (prefix.startsWith('.')) return [place(path.dirname(importer), prefix, prefix.endsWith('/'))]
   if (path.isAbsolute(prefix)) return [place(prefix, '', prefix.endsWith('/'))]
-  const places = []
-  for (const [name, target] of paths.importAliases) {
-    if (prefix.startsWith(name)) places.push(place(target, prefix.slice(name.length), prefix.endsWith('/')))
-    else if (name.startsWith(prefix)) places.push(place(target, '', true))
-  }
   const { baseUrl, pathsBasePath, paths: mappings = {} } = paths.compilerOptions
-  for (const [pattern, targets] of Object.entries(mappings)) {
-    const star = pattern.indexOf('*')
-    if (star === -1) continue
-    const fixed = pattern.slice(0, star)
-    for (const target of targets) {
-      const targetStar = target.indexOf('*')
-      const head = targetStar === -1 ? target : target.slice(0, targetStar)
-      const base = baseUrl ?? pathsBasePath ?? paths.projectRoot
-      if (prefix.startsWith(fixed)) places.push(place(base, targetStar === -1 ? head : head + prefix.slice(fixed.length)))
-      else if (fixed.startsWith(prefix)) places.push(place(base, head))
-    }
+  const base = baseUrl ?? pathsBasePath ?? paths.projectRoot
+  // Every spelling that maps a name to a place, as one list. A contract alias and a `paths` pattern
+  // with a star carry what follows their fixed part into the target; an exact `paths` key matches
+  // that one specifier and nothing longer.
+  const expansions = [
+    ...paths.importAliases.map(([name, target]) => ({ fixed: name, exact: false, base: target, head: '', star: true })),
+    ...Object.entries(mappings).flatMap(([pattern, targets]) => {
+      const at = pattern.indexOf('*')
+      return targets.map((target) => {
+        const targetStar = target.indexOf('*')
+        return { fixed: at === -1 ? pattern : pattern.slice(0, at), exact: at === -1, base, head: targetStar === -1 ? target : target.slice(0, targetStar), star: targetStar !== -1 }
+      })
+    }),
+  ]
+  const places = []
+  for (const expansion of expansions) {
+    const { fixed, exact, head, star } = expansion
+    if (exact ? prefix === fixed : prefix.startsWith(fixed)) {
+      const text = star ? head + prefix.slice(fixed.length) : head
+      places.push(place(expansion.base, text, text.endsWith('/') || (star && prefix.endsWith('/'))))
+    } else if (fixed.startsWith(prefix)) places.push(place(expansion.base, head, star && (head === '' || head.endsWith('/'))))
   }
   if (baseUrl) places.push(place(baseUrl, prefix))
   return places
+}
+
+// Declarations describe the implementation they sit beside: `.d.ts` the JavaScript and TypeScript
+// of the default module kind, `.d.mts` the ES modules, `.d.cts` the CommonJS ones. A declaration
+// goes to the implementation the resolver would pick among them; one with none is its own entry.
+const DECLARATION_FAMILIES = { ts: ['js', 'jsx', 'ts', 'tsx'], mts: ['mjs', 'mts'], cts: ['cjs', 'cts'] }
+function implementationGroups(files) {
+  const extensionOf = (file) => path.extname(file).slice(1)
+  const rank = (file) => SOURCE_EXTENSIONS.indexOf(extensionOf(file))
+  const implementations = files.filter((file) => !DECLARATION_FILE.test(file)).sort((left, right) => rank(left) - rank(right) || compare(left, right))
+  const groups = new Map(implementations.map((file) => [file, [file]]))
+  for (const declaration of files.filter((file) => DECLARATION_FILE.test(file)).sort(compare)) {
+    const family = DECLARATION_FAMILIES[/\.d\.([cm]?ts)$/.exec(declaration)[1]]
+    const owner = implementations.find((file) => family.includes(extensionOf(file)))
+    if (owner) groups.get(owner).push(declaration)
+    else groups.set(declaration, [declaration])
+  }
+  return groups
 }
 
 const describeComputed = ({ call, argument }) => call + '(' + argument.getText().replace(/\s+/g, ' ').slice(0, 60) + ')'
@@ -577,8 +670,8 @@ function surfaceConsumptionSection() {
   }
 
   const unmeasured = []
-  // A surface is the files of a capability root that carry its name, a declaration with them; every
-  // file leads to the one entry, which is named after the file that holds the implementation.
+  // A surface entry is one implementation file of a capability root and the declaration files that
+  // describe it; two implementation files of one name are two entries, each with its own names.
   const surfaces = new Map()
   const entries = []
   for (const directory of fs.readdirSync(moduleRoot, { withFileTypes: true })) {
@@ -590,14 +683,16 @@ function surfaceConsumptionSection() {
       named.set(surface, [...(named.get(surface) ?? []), path.join(moduleRoot, directory.name, entry.name)])
     }
     for (const [surface, files] of named) {
-      const entry = { file: files.sort(compare).find((file) => !DECLARATION_FILE.test(file)) ?? files[0], capability: directory.name, surface, names: new Set(), outside: new Set(), own: new Set() }
-      for (const file of files) {
-        const found = exportsOf(file)
-        unmeasured.push(...found.unmeasured)
-        for (const name of found.names) entry.names.add(name)
-        surfaces.set(realpath(file), entry)
+      for (const [file, members] of implementationGroups(files)) {
+        const entry = { file, capability: directory.name, surface, names: new Set(), outside: new Set(), own: new Set() }
+        for (const member of members) {
+          const found = exportsOf(member)
+          unmeasured.push(...found.unmeasured)
+          for (const name of found.names) entry.names.add(name)
+          surfaces.set(realpath(member), entry)
+        }
+        entries.push(entry)
       }
-      entries.push(entry)
     }
   }
 
@@ -687,9 +782,10 @@ const TEST_FILE = new RegExp('\\.(test|spec)\\.(' + SOURCE_EXTENSIONS.join('|') 
 
 // A test of a capability is a test file inside it, classed by what it imports of its own
 // capability: "private" when any production file is neither a root surface nor under domain/**,
-// "domain" when it reaches domain/** files (with or without root surfaces), else "through
-// surfaces". A root surface of any capability, a test helper and another capability's files do
-// not count against it.
+// "domain" when it reaches domain/** files (with or without root surfaces), "through surfaces"
+// when it imports a root surface (of any capability), else it has no capability import at all. A
+// root surface of any capability, a test helper and another capability's files do not count
+// against it.
 function testCouplingSection() {
   const publicSurfaces = new Set(paths.contract.publicSurfaces)
   const capabilities = fs
@@ -705,10 +801,13 @@ function testCouplingSection() {
 
   const importedFilesOf = (test, directory) => {
     const found = new Set()
+    let surface = false
     for (const edge of moduleEdges(parse(test), { ...paths, importer: test })) {
       for (const resolved of resolveEdgeTargets(paths, test, edge.specifier, edge)) {
         for (const candidate of resolved.ambiguous ?? (resolved.file ? [resolved.file] : [])) {
           const target = sourceTarget(candidate)
+          const inModules = target && relativeParts(moduleRoot, target)
+          if (inModules && inModules.length === 2 && publicSurfaces.has(surfaceNameOf(inModules[1]))) surface = true
           const parts = target && relativeParts(directory, target)
           if (!parts || parts.length === 0) continue
           const rootSurface = parts.length === 1 && publicSurfaces.has(surfaceNameOf(parts[0]))
@@ -717,33 +816,38 @@ function testCouplingSection() {
         }
       }
     }
-    return [...found].sort(compare)
+    return { files: [...found].sort(compare), surface }
   }
 
   const lines = []
-  const totals = { tests: 0, domain: 0, private: 0 }
+  const totals = { tests: 0, through: 0, domain: 0, private: 0, unlinked: 0 }
+  const countsOf = (through, domain, coupled, unlinked) =>
+    through + ' through surfaces, ' + domain + ' domain, ' + coupled + ' private, ' + unlinked + ' with no capability import'
   for (const name of capabilities) {
     const directory = path.join(moduleRoot, name)
     const classed = tests
       .get(name)
       .sort(compare)
       .map((test) => {
-        const files = importedFilesOf(test, directory)
+        const { files, surface } = importedFilesOf(test, directory)
         const isDomain = (file) => file.startsWith('domain/')
-        return { test, files: files.filter((file) => !isDomain(file)), domain: files.some(isDomain) }
+        return { test, files: files.filter((file) => !isDomain(file)), domain: files.some(isDomain), surface }
       })
     const coupled = classed.filter(({ files }) => files.length > 0)
-    const domain = classed.filter(({ files, domain }) => files.length === 0 && domain).length
+    const free = classed.filter(({ files }) => files.length === 0)
+    const domain = free.filter(({ domain }) => domain).length
+    const through = free.filter(({ domain, surface }) => !domain && surface).length
     const count = classed.length
-    lines.push(
-      posixOf(directory) + ': ' + count + (count === 1 ? ' test file, ' : ' test files, ') + (count - domain - coupled.length) + ' through surfaces, ' + domain + ' domain, ' + coupled.length + ' private'
-    )
+    const unlinked = count - domain - through - coupled.length
+    lines.push(posixOf(directory) + ': ' + count + (count === 1 ? ' test file, ' : ' test files, ') + countsOf(through, domain, coupled.length, unlinked))
     for (const { test, files } of coupled) lines.push('  imports private files: ' + posixOf(test) + ' (' + files.join(', ') + ')')
     totals.tests += count
+    totals.through += through
     totals.domain += domain
     totals.private += coupled.length
+    totals.unlinked += unlinked
   }
-  lines.push(totals.tests + (totals.tests === 1 ? ' test file: ' : ' test files: ') + (totals.tests - totals.domain - totals.private) + ' through surfaces, ' + totals.domain + ' domain, ' + totals.private + ' private')
+  lines.push(totals.tests + (totals.tests === 1 ? ' test file: ' : ' test files: ') + countsOf(totals.through, totals.domain, totals.private, totals.unlinked))
   return lines
 }
 
