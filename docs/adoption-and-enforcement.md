@@ -84,7 +84,8 @@ Do not add a syntactic proxy merely to claim these properties are linted.
 
 Two advisory reports give evidence for some of these without gating anything and sit outside the
 enforcement floor: `rules/check-module-cohesion.mjs` for directory shape and
-`rules/check-module-depth.mjs` for route-private behaviour and surface consumption. Both exit 0 with
+`rules/check-module-depth.mjs` for route-private behaviour, surface consumption and test coupling
+(which capability tests cross only root surfaces). Both exit 0 with
 findings ([`rules/README.md`](../rules/README.md)).
 
 ## Boundary Violations

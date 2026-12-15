@@ -110,6 +110,9 @@ runtime imports:   server-safe | browser-safe
 verification:      type | lint | component | e2e | visual | accessibility
 ```
 
+A focused provider whose state survives the route belongs to a capability, not to the route
+([Route-Private Code](../../docs/architecture-contract.md#route-private-code)).
+
 Defaults when the change does not force otherwise: route-private owner, Server Component, RSC
 value, no local state, no mutation, server-safe imports, component-level verification. Each
 departure names its reason.
