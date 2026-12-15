@@ -73,7 +73,8 @@ Read only the reference needed for the current decision:
 [modules and imports](references/placement/modules-and-imports.md) or
 [granularity](references/placement/capability-granularity.md). For a module whose internal folders,
 helpers, test support, or filenames are unclear, read
-[module cohesion](references/placement/module-cohesion.md).
+[module cohesion](references/placement/module-cohesion.md). The advisory `rules/check-module-depth.mjs`
+reports route-private behaviour and surface names nobody outside imports.
 
 Publish a root surface only for a named external consumer. Use the project's admitted vocabulary;
 the bundled contract uses `server.ts`, `rsc.ts`, `actions.ts`, `client.ts`, `ui.ts`,

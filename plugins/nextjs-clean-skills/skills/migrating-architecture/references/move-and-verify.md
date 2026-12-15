@@ -31,6 +31,13 @@ The check is your child process; the record says when it ended. Silence means lo
 process, not "stalled". `reviewerBudget` is a turn count, not a runtime limit; on exhaustion the
 reviewer returns no verdict for that axis, and you re-run it or read it yourself.
 
+## Deleting a test
+
+A moved or orphaned disposable test ([glossary](../../designing-architecture/references/glossary.md))
+is deleted only after an interface test that failed before the move, and passes after it, pins the
+same behaviour. Cite both runs from the check record. Domain and local-store tests move with
+their code and are not deleted.
+
 ## Fix rounds
 
 A fix subagent gets the behaviour output, census counts, and must-fix findings: surgical edits,

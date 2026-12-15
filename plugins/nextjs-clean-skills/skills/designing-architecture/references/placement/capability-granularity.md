@@ -31,3 +31,16 @@ unless the product gives them independent workflows or policy.
 authority, and public contract used to keep or split the concepts. Reject a boundary justified only
 by tables, CRUD, routes, providers, or file count. Path rules can protect the selected ownership
 boundary; they cannot infer it from code.
+
+### Route-Private Behaviour
+
+Before code stays under `app/**`, ask what survives a redesign of the route
+([Route-Private Code](../../../../docs/architecture-contract.md#route-private-code)). State, a
+provider, a mutation, a data read, a server action or a file another route imports moves to the
+owning capability and is reached through its surface. It does not go to `shared/`, which needs two
+capability consumers and identical meaning, and it is not left in place with a second route
+importing it. Name the owner with the gate above. Layout, page-only presentation and framework glue
+stay.
+
+**Verification: review-only.** The route-private section of `rules/check-module-depth.mjs` lists
+routes to examine; a flagged route is a question, not a defect, and its line counts are context.

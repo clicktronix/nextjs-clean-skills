@@ -39,7 +39,8 @@ Product behavior lives under one capability root:
 src/modules/<capability>/
 ```
 
-Framework routes, metadata, layouts, and route-private presentation remain under `src/app/**`.
+Framework routes, metadata, layouts, and route-private presentation remain under `src/app/**`
+([Route-Private Code](#route-private-code)).
 Capability-neutral code must pass the shared-admission gate before entering `src/shared/**`.
 Nothing else lives under `src/` except the files Next.js finds there by name (`proxy.ts`,
 `instrumentation.ts` and their kin), which compose capabilities the way `app/**` does. Source
@@ -98,6 +99,17 @@ capability until the product supplies an independent goal, policy, lifecycle, or
 This is a review-only decision. Reviewers name the actor goal, outcome, policy, lifecycle, change
 authority, and public contract that justify keeping or splitting the concepts. Path rules enforce
 the resulting ownership boundary; they cannot discover that boundary.
+
+### Route-Private Code
+
+Route-private code is every `_`-prefixed folder under `app/**` and every non-convention file of a
+route segment. It owns nothing that survives a redesign of the route. State, providers, mutations,
+data reads, server actions and code another route imports belong to a capability, which the routes
+import through its surface; layout, page-only presentation and framework glue stay.
+
+This is a review-only decision. `rules/check-module-depth.mjs` is evidence: it lists the routes whose
+private code another route imports, or holds a context provider, a TanStack Query hook, `fetch` or
+`'use server'`. No path rule can tell glue from behaviour, and size never decides it.
 
 ## Optional Internal Segments
 
@@ -195,7 +207,9 @@ implementation details, the surface defines and translates to a public contract 
 re-exporting them.
 
 Public API admission is review-only. Reviewers name the consumers and explain why each exported
-concept or contract group belongs to the public contract.
+concept or contract group belongs to the public contract. `rules/check-module-depth.mjs` sorts each
+exported name as consumed outside the capability, consumed only by the capability itself, or
+unconsumed: advice, not a gate.
 
 A one-to-one rename or re-export does not justify a new facade, operation, or wrapper. A one-to-one
 channel wrapper is valid only when it establishes real runtime behavior such as authentication,

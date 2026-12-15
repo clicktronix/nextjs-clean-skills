@@ -82,8 +82,8 @@ Prerequisites: the target uses ESLint flat config and has `eslint-plugin-import`
    its own gate while the rest is counted as warnings.
 4. Add `node rules/check-module-cycles.mjs` and `node rules/check-dependency-classification.mjs`
    (and `check-database-resources.mjs` for Supabase) to the check command. The optional
-   `check-module-cohesion.mjs` reports advice only; directory shape does not decide acceptance or
-   trigger mandatory cleanup.
+   `check-module-cohesion.mjs` and `check-module-depth.mjs` report advice only; directory shape and
+   the depth report do not decide acceptance or trigger mandatory cleanup.
 5. Choose the repository's deciding check command once and reuse it in baseline and fix rounds.
 6. Take the baseline with one record whose lint step also writes
    `node "$PLUGIN/bin/migration.mjs" lint --repo <target> --contract rules/architecture-contract.json

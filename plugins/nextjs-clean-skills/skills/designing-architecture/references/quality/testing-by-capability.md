@@ -28,6 +28,18 @@ Do not fake a local engine when its query, policy, or transaction is the behavio
 An operation with no observable policy to assert fails the deletion test. Test the private store or
 public surface instead.
 
+## The lock and disposable tests
+
+Interface, domain and local-store tests pin a capability's behaviour
+([glossary](../glossary.md)). A test through a surface the way a production caller crosses it is an
+interface test, including a component or hook imported through `ui.ts` or `client.ts`. Tests of an
+application operation over fakes and of a private adapter, helper or sub-component are disposable:
+an internal change may delete one once an interface test pins the same behaviour.
+
+Replace a provider at the package or with a fake server, never at a private path: a mock of an
+adapter's file ties the test to the layout it should survive. A `RequestIdentity` in a test comes
+from a test-only factory in `shared/server`, never from a test-only export of `server.ts`.
+
 ## Moving existing behaviour
 
 Record the relevant existing tests on the source tree and rerun them after the move. Add negative
