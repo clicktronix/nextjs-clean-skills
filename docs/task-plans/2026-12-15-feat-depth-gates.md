@@ -69,6 +69,7 @@ Evidence: node scripts/validate-module-depth.mjs → module depth tool ok (52 re
 Fixes: round 1 → a6d5831, 2c0aad5, c4cac86, 82ba13b..17632bd (cherry-picked) — walker scope and dev-directory depth, recursion, counts and output order, convention files and hoisting, identity fixture, deletion gate, restated rules, unshipped-doc predicate
 Fixes: codex round 1 → 7aa2a2b..76559a6 and the shared requireTarget — namespace and dynamic-import binding reads, star re-export default, computed-import prefixes, declaration surfaces, test discovery and test-file definition, aliased markers, presentation ownership
 Fixes: codex round 2 → 6d52a0f — export-specifier escapes, exact tsconfig aliases, shadowed marker aliases, one surface per implementation file, .well-known routes, name-less imports, CommonJS surface exports, tests with no capability import
+Fixes: codex round 3 → d3d45bb — variable shadowing of markers, foreign private imports in test coupling, literal computed destructuring; CommonJS surfaces reported not measured (owner decision)
 
 ## Verify
 - [ ] Full validation and the acceptance criteria of the spec

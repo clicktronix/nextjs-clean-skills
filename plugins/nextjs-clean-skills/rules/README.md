@@ -149,10 +149,9 @@ It prints three sections. Line counts are context; no count is a threshold.
   `import()` statement, and an unresolvable one is unmeasured; `export { api }` of a namespace or a
   pending `import()` lets it escape. A `server.d.ts` beside `server.js` is the same surface, its
   type exports included (`.d.mts` goes with `.mjs`, `.d.cts` with `.cjs`); two implementation files
-  of one name, such as `server.mjs` and `server.ts`, are two surfaces. CommonJS names are the
-  statically spelled ones (`exports.x =`, `module.exports.x =`, a literal `module.exports = { … }`,
-  `Object.defineProperty(exports, 'x', …)`); any other `module.exports` value is its `default` and
-  an unmeasured entry. Dot-directories are not walked, except a route segment under `appRoot` such
+  of one name, such as `server.mjs` and `server.ts`, are two surfaces. CommonJS surfaces are not measured: a `.cjs` surface, or a file that assigns `exports` or
+  `module.exports` without ES module syntax, is printed as `not measured: CommonJS surface`, none of its names is
+  judged, and a default import or `require` of it changes no classification. Dot-directories are not walked, except a route segment under `appRoot` such
   as `app/.well-known`; build output and caches are skipped by name. Names of `actions.ts` and `query-cache.ts` consumed only by their
   own capability are not flagged, because the contract routes them inward; they are printed as a
   `routed inward` count. Those two surfaces are the built-in `ROUTED_INWARD` names, not a contract key.
@@ -160,9 +159,11 @@ It prints three sections. Line counts are context; no count is a threshold.
   anywhere inside it; stories, mocks, fixtures and helpers are test support, not tests, and are not
   counted, whatever they import) into four classes: `through
   surfaces` (a root surface and nothing private), `with no capability import` (no root surface, no
-  domain file and no private file: a test of pure code, or one that imports only helpers), `domain` (files under the capability's `domain/**`, with or without
+  domain file and no private file of any capability: a test of pure code, or one that imports only helpers), `domain` (files under the capability's `domain/**`, with or without
   root surfaces; domain tests are part of the lock, not disposable candidates) and `private` (any
-  other private file: `application/`, `server/`, `client/`, `ui/`, `lib`, messages and so on). Only
+  other private file: `application/`, `server/`, `client/`, `ui/`, `lib`, messages and so on; a private
+  file of another capability, or its `domain/**`, counts here too, listed as `../capability/path`, since the
+  contract lets a capability be read only through its root surfaces). Only
   the `private` class is named by path. A local-store test on a real engine lands in `private`
   because the report cannot see the engine, so a reviewer reads each one before treating it as
   disposable. A test file outside every capability is not counted. A high share of private

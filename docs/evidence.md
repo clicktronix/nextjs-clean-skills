@@ -218,7 +218,7 @@ carrying behaviour (providers, query hooks, `fetch`) and 20 private files an anc
 two or more child subtrees; there was no cross-route import, which the adopter's own lint forbids. It
 sorted 1 728 surface names into 1 409 consumed outside, 39 consumed only by their capability, 156
 actions or query keys routed inward and 124 unconsumed, with no unmeasured import, and 918 capability
-test files into 22 through surfaces, 191 domain, 687 importing other private files and 18 importing nothing of a capability. A spread sample
+test files into 22 through surfaces, 190 domain, 688 importing other private files and 18 importing nothing of a capability. A spread sample
 of 10 unconsumed names and 5 flagged routes, checked by hand against the source on the first run of
 the report, held no false positive. Three of the ten were imported only by tests, and one was
 published twice under two surfaces.
