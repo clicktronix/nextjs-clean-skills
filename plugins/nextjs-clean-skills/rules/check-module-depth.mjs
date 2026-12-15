@@ -188,14 +188,27 @@ function markersOf(parsed) {
       if (statement.expression.text === 'use server') found.add('use-server')
     }
   }
-  // A callee is matched through the binding it resolves to: the name an import was imported as, no
-  // name when a parameter or a local function of the same spelling shadows it, else its own spelling
-  // (a global, or a name bound from a module by `require`). Only a spelling that an import could rename to a
-  // marker, or that is a marker itself, asks the checker.
-  const importedNames = new Set()
-  for (const statement of parsed.statements) {
-    const bindings = ts.isImportDeclaration(statement) && statement.importClause?.namedBindings
-    if (bindings && ts.isNamedImports(bindings)) for (const element of bindings.elements) importedNames.add(element.name.text)
+  // A callee is matched through the binding it resolves to: the member an import or a destructuring
+  // took (not the local spelling), no name when a parameter or a local function of the same spelling
+  // shadows it, else its own spelling (a global, or a name bound whole from a module). Only a
+  // spelling that a binding could rename to a marker, or that is a marker itself, asks the checker.
+  const renameable = new Set()
+  const collect = (node) => {
+    if (ts.isImportSpecifier(node)) renameable.add(node.name.text)
+    else if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) renameable.add(node.name.text)
+    else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const access = ts.skipOuterExpressions(node.initializer)
+      if (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) renameable.add(node.name.text)
+    }
+    ts.forEachChild(node, collect)
+  }
+  collect(parsed)
+  const declarationOf = (identifier) => checkerOf(parsed).getSymbolAtLocation(identifier)?.declarations?.[0]
+  // A property key spelled out: `name`, `'name'` or `['name']`; a computed key that varies has none.
+  const keyName = (key) => {
+    const spelled = ts.isComputedPropertyName(key) ? ts.skipOuterExpressions(key.expression) : key
+    const literal = ts.isStringLiteralLike(spelled) || (!ts.isComputedPropertyName(key) && ts.isIdentifier(spelled))
+    return literal ? spelled.text : null
   }
   // A value that comes out of a module: a `require()` or `import()` call, a member of one, or of a
   // name bound that way (an import or a require-bound variable).
@@ -209,23 +222,55 @@ function markersOf(parsed) {
     }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return fromModule(node.expression, depth)
     if (!ts.isIdentifier(node) || depth > 8) return false
-    let declaration = checkerOf(parsed).getSymbolAtLocation(node)?.declarations?.[0]
+    let declaration = declarationOf(node)
     while (declaration && ts.isBindingElement(declaration)) declaration = declaration.parent.parent
     if (!declaration) return false
     if (ts.isVariableDeclaration(declaration)) return Boolean(declaration.initializer) && fromModule(declaration.initializer, depth + 1)
     return ts.isImportClause(declaration) || ts.isNamespaceImport(declaration) || ts.isImportSpecifier(declaration) || ts.isImportEqualsDeclaration(declaration)
   }
+  // The global object: `globalThis`, `window` or `self` that no declaration of this file hides, or a
+  // variable that holds one.
+  const fromGlobal = (expression, depth = 0) => {
+    const node = ts.skipOuterExpressions(expression)
+    if (!ts.isIdentifier(node) || depth > 8) return false
+    const declaration = declarationOf(node)
+    if (!declaration) return FETCH_OWNERS.has(node.text)
+    return ts.isVariableDeclaration(declaration) && Boolean(declaration.initializer) && fromGlobal(declaration.initializer, depth + 1)
+  }
   const boundName = (identifier) => {
-    if (!MARKER_CALLEES.has(identifier.text) && !importedNames.has(identifier.text)) return identifier.text
-    let declaration = checkerOf(parsed).getSymbolAtLocation(identifier)?.declarations?.[0]
-    if (declaration && ts.isImportSpecifier(declaration)) return (declaration.propertyName ?? declaration.name).text
-    while (declaration && ts.isBindingElement(declaration)) declaration = declaration.parent.parent
+    if (!MARKER_CALLEES.has(identifier.text) && !renameable.has(identifier.text)) return identifier.text
+    const declaration = declarationOf(identifier)
     if (!declaration) return identifier.text
+    if (ts.isImportSpecifier(declaration)) return (declaration.propertyName ?? declaration.name).text
+    // The member a local variable stands for, and the value it is read from. A binding that is not
+    // a member of a value (an array element, a rest, a varying key) stands for no name.
+    let member = null
+    let source = null
+    let owner = declaration
+    if (ts.isBindingElement(declaration)) {
+      const pattern = declaration.parent
+      if (ts.isObjectBindingPattern(pattern) && !declaration.dotDotDotToken) member = keyName(declaration.propertyName ?? declaration.name)
+      owner = pattern.parent
+      source = ts.isVariableDeclaration(owner) ? owner.initializer : null
+      while (ts.isBindingElement(owner)) owner = owner.parent.parent
+    } else if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
+      const access = ts.skipOuterExpressions(declaration.initializer)
+      if (ts.isPropertyAccessExpression(access)) [member, source] = [access.name.text, access.expression]
+      else if (ts.isElementAccessExpression(access) && ts.isStringLiteralLike(ts.skipOuterExpressions(access.argumentExpression))) {
+        ;[member, source] = [ts.skipOuterExpressions(access.argumentExpression).text, access.expression]
+      }
+    }
     // A local of the same spelling hides the marker, whatever declares it, unless the variable
-    // holds a member of a module: `const { createContext } = require('react')` is the marker.
-    if (ts.isVariableDeclaration(declaration)) return declaration.initializer && fromModule(declaration.initializer) ? identifier.text : null
+    // holds a member of a module or of the global object.
+    if (ts.isVariableDeclaration(owner)) {
+      if (!owner.initializer) return null
+      if (ts.isBindingElement(declaration) && member === null) return null
+      if (fromModule(owner.initializer)) return member ?? identifier.text
+      return member !== null && source && fromGlobal(source) ? member : null
+    }
     const shadowed =
       ts.isParameter(declaration) ||
+      ts.isParameter(owner) ||
       ts.isFunctionDeclaration(declaration) ||
       ts.isFunctionExpression(declaration) ||
       ts.isClassDeclaration(declaration) ||
@@ -237,7 +282,9 @@ function markersOf(parsed) {
     if (ts.isIdentifier(bare)) return { name: boundName(bare), owner: null }
     if (ts.isPropertyAccessExpression(bare)) {
       const owner = ts.skipOuterExpressions(bare.expression)
-      return { name: bare.name.text, owner: ts.isIdentifier(owner) ? owner.text : undefined }
+      // `fetch` is read off the global object, however it is held: a local `window` is not one.
+      const ownerName = !ts.isIdentifier(owner) ? undefined : bare.name.text === 'fetch' ? (fromGlobal(owner) ? 'globalThis' : undefined) : owner.text
+      return { name: bare.name.text, owner: ownerName }
     }
     return { name: null, owner: null }
   }
@@ -542,17 +589,19 @@ function boundNames(name) {
   return name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : boundNames(element.name)))
 }
 
-// A CommonJS file: a `.cjs` file, or one with no import or export that assigns `exports` or
-// `module.exports`. Its names are not extracted: the report measures ES module surfaces only.
+// A CommonJS file: a `.cjs` file, a TypeScript `export =`, or one with no ES module syntax that
+// assigns `exports` or `module.exports`. `import x = require()` is CommonJS too, not ES module syntax.
+// Its names are not extracted: the report measures ES module surfaces only.
 function isCommonJs(file) {
   if (path.extname(file) === '.cjs') return true
   const parsed = parse(file)
+  if (parsed.statements.some((statement) => ts.isExportAssignment(statement) && statement.isExportEquals)) return true
   const esm = parsed.statements.some(
     (statement) =>
       ts.isImportDeclaration(statement) ||
       ts.isExportDeclaration(statement) ||
       ts.isExportAssignment(statement) ||
-      ts.isImportEqualsDeclaration(statement) ||
+      (ts.isImportEqualsDeclaration(statement) && !ts.isExternalModuleReference(statement.moduleReference)) ||
       exportModifier(statement, ts.SyntaxKind.ExportKeyword)
   )
   const uses = (node) => (ts.isIdentifier(node) && (node.text === 'exports' || node.text === 'module')) || Boolean(ts.forEachChild(node, uses))
