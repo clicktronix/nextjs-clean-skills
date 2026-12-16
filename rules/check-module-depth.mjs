@@ -183,13 +183,20 @@ function parse(file) {
   return ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
 }
 
-// A local parameter or object can use the same spelling as a CommonJS loader.
+const advisorEdges = (parsed) => moduleEdges(parsed, { ...paths, splitInlineTypes: true }, loadsCommonJs)
+
+// On a CommonJS assignment TypeScript can bind the whole access to the exported property.
+// Resolve the receiver in its lexical scope to distinguish Node's bindings from local values.
+function commonJsBinding(identifier) {
+  const source = identifier.getSourceFile()
+  const flags = ts.SymbolFlags.Value | ts.SymbolFlags.Alias
+  const symbol = checkerOf(source).resolveName(identifier.text, identifier, flags, false)
+  return !symbol || symbol.valueDeclaration === source || Boolean(symbol.flags & ts.SymbolFlags.ModuleExports)
+}
+
 function loadsCommonJs(expression, literal) {
   const callee = ts.skipOuterExpressions(expression)
-  if (!requireTarget(callee, literal)) return false
-  const binding = ts.isIdentifier(callee) ? callee : callee.expression
-  const symbol = checkerOf(binding.getSourceFile()).getSymbolAtLocation(binding)
-  return !symbol?.valueDeclaration && !(symbol?.flags & ts.SymbolFlags.Alias)
+  return requireTarget(callee, literal) && commonJsBinding(ts.isIdentifier(callee) ? callee : callee.expression)
 }
 
 // What a private file does: the markers that make it behaviour rather than presentation.
@@ -369,7 +376,7 @@ function routePrivateSection() {
   for (const importer of sources) {
     const from = routeOf(importer).parts
     const parsed = parse(importer)
-    for (const edge of moduleEdges(parsed, { ...paths, importer }, loadsCommonJs)) {
+    for (const edge of advisorEdges(parsed)) {
       for (const resolved of resolveEdgeTargets(paths, importer, edge.specifier, edge)) {
         for (const candidate of resolved.ambiguous ?? (resolved.file ? [resolved.file] : [])) {
           const target = sourceTarget(candidate)
@@ -473,6 +480,21 @@ const isExportedVariable = (declaration) =>
   ts.isVariableStatement(declaration.parent.parent) &&
   exportModifier(declaration.parent.parent, ts.SyntaxKind.ExportKeyword)
 
+// Both a namespace query and an import type can select a single exported key.
+function indexedTypeReads(type) {
+  while (ts.isParenthesizedTypeNode(type.parent)) type = type.parent
+  const parent = type.parent
+  if (!ts.isIndexedAccessTypeNode(parent) || parent.objectType !== type) return ALL
+  const index = parent.indexType
+  const keys = ts.isUnionTypeNode(index) ? index.types : [index]
+  const names = new Set()
+  for (const key of keys) {
+    if (!ts.isLiteralTypeNode(key) || !ts.isStringLiteralLike(key.literal)) return ALL
+    names.add(key.literal.text)
+  }
+  return names
+}
+
 // What a value that stands for a loaded module is read for: the names, or ALL once it escapes
 // (passed on, spread, returned, stored, assigned, exported). `promise` marks the bare result of
 // `import()`, which is read through `await`, `.then()` or a local it is bound to.
@@ -501,6 +523,7 @@ function valueReads(start, promise = false) {
     const key = ts.skipOuterExpressions(parent.argumentExpression)
     return ts.isStringLiteralLike(key) ? new Set([key.text]) : ALL
   }
+  if (ts.isTypeQueryNode(parent) && parent.exprName === node) return indexedTypeReads(parent)
   if (ts.isQualifiedName(parent) && parent.left === node) return new Set([parent.right.text])
   if (bound && !ts.isIdentifier(parent.name)) return patternReads(parent.name)
   return ALL
@@ -595,7 +618,7 @@ function importsOf(parsed) {
     if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
       let leftmost = node.qualifier
       while (leftmost && ts.isQualifiedName(leftmost)) leftmost = leftmost.left
-      push(literal(node.argument.literal), true, leftmost ? new Set([leftmost.text]) : ALL)
+      push(literal(node.argument.literal), true, leftmost ? new Set([leftmost.text]) : indexedTypeReads(node))
     }
     if (ts.isCallExpression(node) && node.arguments.length >= 1) {
       const callee = ts.skipOuterExpressions(node.expression)
@@ -634,8 +657,27 @@ function isCommonJs(file) {
       (ts.isImportEqualsDeclaration(statement) && !ts.isExternalModuleReference(statement.moduleReference)) ||
       exportModifier(statement, ts.SyntaxKind.ExportKeyword)
   )
-  const uses = (node) => (ts.isIdentifier(node) && (node.text === 'exports' || node.text === 'module')) || Boolean(ts.forEachChild(node, uses))
-  return !esm && uses(parsed)
+  if (esm) return false
+  // Only a write to the export object counts. A property label or module.require() does not.
+  const exportTarget = (expression) => {
+    let node = ts.skipOuterExpressions(expression)
+    let key
+    while (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const member = ts.isPropertyAccessExpression(node) ? node.name : ts.skipOuterExpressions(node.argumentExpression)
+      key = ts.isPropertyAccessExpression(node) || ts.isStringLiteralLike(member) ? member.text : undefined
+      node = ts.skipOuterExpressions(node.expression)
+    }
+    if (!ts.isIdentifier(node) || !(node.text === 'exports' || (node.text === 'module' && key === 'exports'))) return false
+    return commonJsBinding(node)
+  }
+  const assigns = (node) => {
+    if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind) && exportTarget(node.left)) return true
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Object' &&
+        node.expression.name.text === 'defineProperty' && node.arguments.length === 3 && exportTarget(node.arguments[0])) return true
+    return Boolean(ts.forEachChild(node, assigns))
+  }
+  return assigns(parsed)
 }
 
 // The names a file exports. `export * from` is expanded when its target is a project file;
@@ -707,18 +749,16 @@ function fixedPrefix(argument) {
     if (!binding || !ts.isVariableDeclaration(binding) || !binding.initializer || !(binding.parent.flags & ts.NodeFlags.Const)) return false
     return append(binding.initializer)
   }
-  append(argument)
-  return prefix
+  const complete = append(argument)
+  return { prefix, complete }
 }
 
-// What a computed `import()` or `require()` argument says before it varies: the text up to the
-// first part that is not a string literal, placed the way a specifier of that spelling is placed:
+// Place the fixed part of a computed import that can still vary as a specifier would be placed:
 // relative to the importer, absolute, through a contract alias, through a `paths` mapping of the
 // project's compiler options, or through its `baseUrl`. A mapping gives one place per target. A
 // prefix shorter than a mapping's fixed part could still grow into it, and leads to its target.
 // Nothing when nothing is fixed or the prefix names a package, which no capability can be.
-function staticPrefixes(argument, importer) {
-  const prefix = fixedPrefix(argument)
+function staticPrefixes(prefix, importer) {
   if (prefix === '') return []
   const place = (base, text, directory = text.endsWith('/')) => realpath(path.resolve(base, text) + (directory ? path.sep : ''))
   if (prefix.startsWith('.')) return [place(path.dirname(importer), prefix, prefix.endsWith('/'))]
@@ -779,6 +819,29 @@ function unresolvedCompilerTargets(specifier) {
     if (relativeParts(sourceRoot, candidate) !== null) candidates.push(candidate)
   }
   return candidates
+}
+
+function locateImport(importer, specifier, typeOnly = false) {
+  const targets = []
+  const reach = []
+  for (const resolved of resolveEdgeTargets(paths, importer, specifier, { typeOnly })) {
+    if (resolved.ambiguous) reach.push(...resolved.ambiguous.map(realpath))
+    else if (resolved.file) {
+      const target = sourceTarget(resolved.file)
+      if (target) targets.push(target)
+      else reach.push(realpath(resolved.file), ...unresolvedCompilerTargets(specifier))
+    } else if (!resolved.aliases && resolved.names.size === 1) {
+      reach.push(...unresolvedCompilerTargets(specifier))
+    }
+  }
+  return { targets, reach }
+}
+
+function computedReach(argument, importer) {
+  const { prefix, complete } = fixedPrefix(argument)
+  if (!complete || prefix === '') return { reach: [], prefixes: staticPrefixes(prefix, importer) }
+  const { targets, reach } = locateImport(importer, prefix)
+  return { reach: [...targets, ...reach], prefixes: [] }
 }
 
 // Declarations describe the implementation they sit beside: `.d.ts` the JavaScript and TypeScript
@@ -842,21 +905,10 @@ function surfaceConsumptionSection() {
     const unresolved = new Map()
     for (const use of importsOf(parse(importer))) {
       if (use.computed) {
-        unmeasured.push({ importer, specifier: describeComputed(use.computed), reach: [], prefixes: staticPrefixes(use.computed.argument, importer) })
+        unmeasured.push({ importer, specifier: describeComputed(use.computed), ...computedReach(use.computed.argument, importer) })
         continue
       }
-      const targets = []
-      const reach = []
-      for (const resolved of resolveEdgeTargets(paths, importer, use.specifier, { typeOnly: use.typeOnly })) {
-        if (resolved.ambiguous) reach.push(...resolved.ambiguous.map(realpath))
-        else if (resolved.file) {
-          const target = sourceTarget(resolved.file)
-          if (target) targets.push(target)
-          else reach.push(realpath(resolved.file), ...unresolvedCompilerTargets(use.specifier))
-        } else if (!resolved.aliases && resolved.names.size === 1) {
-          reach.push(...unresolvedCompilerTargets(use.specifier))
-        }
-      }
+      const { targets, reach } = locateImport(importer, use.specifier, use.typeOnly)
       if (reach.length > 0) {
         // A mixed declaration can fail resolution for both types and values. Count it once
         // and preserve all destinations that either edge could reach.
@@ -954,7 +1006,7 @@ function testCouplingSection() {
   const importedFilesOf = (test, own) => {
     const found = new Set()
     let surface = false
-    for (const edge of moduleEdges(parse(test), { ...paths, importer: test }, loadsCommonJs)) {
+    for (const edge of advisorEdges(parse(test))) {
       for (const resolved of resolveEdgeTargets(paths, test, edge.specifier, edge)) {
         for (const candidate of resolved.ambiguous ?? (resolved.file ? [resolved.file] : [])) {
           const target = sourceTarget(candidate)

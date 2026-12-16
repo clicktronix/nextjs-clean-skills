@@ -542,7 +542,7 @@ export function requireTarget(expression, literal) {
 }
 
 export function moduleEdges(parsed, paths = {}, matchesRequire = requireTarget) {
-  const { verbatimModuleSyntax = false, importer = parsed.fileName } = paths
+  const { verbatimModuleSyntax = false, importer = parsed.fileName, splitInlineTypes = false } = paths
   const edges = []
   // Parentheses and assertions are erased by the compiler, so a name is read through them.
   const bare = (node) => node && ts.skipOuterExpressions(node)
@@ -560,23 +560,25 @@ export function moduleEdges(parsed, paths = {}, matchesRequire = requireTarget) 
     !verbatimModuleSyntax && elements.length > 0 && elements.every((element) => element.isTypeOnly)
   // A declaration file is erased whole: whatever an edge in it is written as, it loads nothing.
   const declaration = parsed.isDeclarationFile
+  const pushNamed = (specifier, typeOnly, elements) => {
+    push(specifier, typeOnly)
+    if (splitInlineTypes && !declaration && !typeOnly && elements?.some((element) => element.isTypeOnly)) {
+      push(specifier, true)
+    }
+  }
   const visit = (node) => {
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause
       const bindings = clause?.namedBindings
-      const typeOnly = Boolean(
-        clause &&
-          (clause.isTypeOnly ||
-            (!clause.name && bindings && ts.isNamedImports(bindings) && allTypeOnly(bindings.elements)))
-      )
-      push(node.moduleSpecifier, typeOnly)
+      const elements = bindings && ts.isNamedImports(bindings) ? bindings.elements : undefined
+      const typeOnly = Boolean(clause?.isTypeOnly || (!clause?.name && elements && allTypeOnly(elements)))
+      pushNamed(node.moduleSpecifier, typeOnly, elements)
     }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
       const clause = node.exportClause
-      const typeOnly = Boolean(
-        node.isTypeOnly || (clause && ts.isNamedExports(clause) && allTypeOnly(clause.elements))
-      )
-      push(node.moduleSpecifier, typeOnly)
+      const elements = clause && ts.isNamedExports(clause) ? clause.elements : undefined
+      const typeOnly = Boolean(node.isTypeOnly || (elements && allTypeOnly(elements)))
+      pushNamed(node.moduleSpecifier, typeOnly, elements)
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       push(node.moduleReference.expression, Boolean(node.isTypeOnly))

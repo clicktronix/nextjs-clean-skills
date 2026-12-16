@@ -190,13 +190,14 @@ try {
           '~missing/exact': ['src/modules/exact-miss/missing.ts'],
           '~missing/*': ['src/modules/prefix-miss/*'],
           '~find/*/catalog': ['src/modules/*/missing.ts'],
+          '~api/*-server': ['src/modules/*/server.ts'],
         },
         contract: {
           sourceRoot: 'src',
           moduleRoot: 'src/modules',
           appRoot: 'src/app',
           sharedRoot: 'src/shared',
-          importAliases: { '@/': 'src/' },
+          importAliases: { '@/': 'src/', '@contract/': 'src/' },
         },
       },
       (directory) => fs.symlinkSync(path.join(root, 'node_modules'), path.join(directory, 'node_modules'), 'dir')
@@ -580,6 +581,14 @@ try {
               import: './src/modules/effects/esm.mjs',
               require: './src/modules/effects/cjs.cjs',
             },
+            '#orders': {
+              types: './src/modules/orders/lib/model.d.mts',
+              default: './src/modules/orders/server.mjs',
+            },
+            '#route-view': {
+              types: './src/app/(shell)/view-owner/_internal/model.d.mts',
+              default: './src/app/(shell)/view-owner/page.mjs',
+            },
           },
         }))
         write('tsconfig.json', JSON.stringify({
@@ -629,6 +638,24 @@ try {
             'modules/types/server.d.mts': { outside: ['Inline', 'ImportType', 'ExportType'] },
             'modules/runtime/server.mjs': { outside: ['imported', 'exported'], unconsumed: ['untouched'] },
           }
+        )
+        expectReport(
+          'route and test coupling follow private types alongside public runtime bindings',
+          {
+            'src/modules/orders/lib/model.d.mts': 'export type Model = number\n',
+            'src/modules/orders/server.mjs': 'export const read = 1\n',
+            'src/modules/orders/mixed.test.ts': "import { read, type Model } from '#orders'\nexport const example: Model = read\n",
+            'src/modules/orders/value.test.ts': "import { read } from '#orders'\nexport const example = read\n",
+            [ROUTE + 'view-owner/_internal/model.d.mts']: 'export type ViewModel = string\n',
+            [ROUTE + 'view-owner/page.mjs']: "export const render = 'view'\n",
+            [ROUTE + 'view-consumer/page.ts']: "export { render, type ViewModel } from '#route-view'\n",
+          },
+          [
+            'cross-route: app/(shell)/view-owner/_internal/model.d.mts imported by app/(shell)/view-consumer/page.ts',
+            'modules/orders: 2 test files, 1 through surfaces, 0 domain, 1 private',
+            'imports private files: modules/orders/mixed.test.ts (lib/model.d.mts)',
+          ],
+          ['imports private files: modules/orders/value.test.ts']
         )
       } finally {
         write('package.json', originalPackage)
@@ -836,6 +863,38 @@ try {
         'modules/shorter/server.ts': {},
         'modules/orders/server.ts': {},
         'modules/billing/server.ts': { unconsumed: ['billingStays'] },
+      }
+    )
+    expectReport(
+      'complete constant specifiers use an exact wildcard match and still report unmeasured imports',
+      {
+        'src/modules/ledger/server.ts': 'export const ledgerMaybe = 1\n',
+        'src/modules/ledger-server/server.ts': 'export const suffixedUnused = 1\n',
+        'src/modules/ledger-server-backup/server.ts': 'export const backupUnused = 1\n',
+        'src/modules/contracts-only/server.ts': 'export const contractMaybe = 1\n',
+        'src/modules/relative-only/server.ts': 'export const relativeMaybe = 1\n',
+        'src/modules/relative-only-extra/server.ts': 'export const unrelated = 1\n',
+        [ROUTE + 'constant-specifier/page.tsx']:
+          "const key = '~api/ledger' + '-server'\n" +
+          "const backup = '~api/ledger-server-backup'\n" +
+          "const contract = '@contract/modules/contracts-only/server'\n" +
+          "const relative = '../../../modules/relative-only'\n" +
+          'export const calls = () => [import(key), import(backup), import(contract), import(relative)]\n',
+      },
+      [
+        'unmeasured: 4 imports',
+        'not measured: an unmeasured import could reach ledger\n',
+        'not measured: an unmeasured import could reach contracts-only',
+        'not measured: an unmeasured import could reach relative-only\n',
+      ],
+      [],
+      {
+        'modules/ledger/server.ts': {},
+        'modules/ledger-server/server.ts': { unconsumed: ['suffixedUnused'] },
+        'modules/ledger-server-backup/server.ts': { unconsumed: ['backupUnused'] },
+        'modules/contracts-only/server.ts': {},
+        'modules/relative-only/server.ts': {},
+        'modules/relative-only-extra/server.ts': { unconsumed: ['unrelated'] },
       }
     )
     expectReport(
@@ -1092,6 +1151,62 @@ try {
       ['unmeasured: 2 imports', 'not measured: an unmeasured import could reach work-items'],
       [],
       { [SERVER]: {}, 'modules/billing/server.ts': { unconsumed: ['unused'] } }
+    )
+    expectReport(
+      'module.require is available beside module.exports, but not through a parameter',
+      {
+        [WORK + 'server.ts']: 'export const read = 1\nexport const shadowed = 2\n',
+        [ROUTE + 'loader/page.cjs']:
+          'module.exports = module.require(' + alias + ').read\n' +
+          'function local(module) { return module.require(' + alias + ').shadowed }\n',
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['read'], unconsumed: ['shadowed'] } }
+    )
+    expectReport(
+      'literal indexed access to a namespace type or import type only reads the selected name',
+      {
+        [WORK + 'server.ts']: 'export const used = 1\nexport const unused = 2\n',
+        [WORK + 'client.ts']: 'export const selected = 1\nexport const other = 2\n',
+        [ROUTE + 'types/index.ts']:
+          "import * as api from '@/modules/work-items/server'\n" +
+          "export type Value = ((typeof api))['used']\n" +
+          "export type Item = (typeof import('@/modules/work-items/client'))['selected']\n",
+      },
+      [],
+      [],
+      {
+        [SERVER]: { outside: ['used'], unconsumed: ['unused'] },
+        'modules/work-items/client.ts': { outside: ['selected'], unconsumed: ['other'] },
+      }
+    )
+    expectReport(
+      'local writes through module and exports are ordinary properties, a CommonJS property definition is not',
+      {
+        [ROUTE + 'side/page.ts']: 'export default () => null\n',
+        [WORK + 'server.js']: 'function format(module) { module.exports = 1 }\n',
+        [WORK + 'server.d.ts']: 'export type Server = string\n',
+        [WORK + 'client.js']: 'function format(exports) { exports.label = 1 }\n',
+        [WORK + 'client.d.ts']: 'export type Client = number\n',
+        [WORK + 'ui.js']: "Object.defineProperty(exports, 'draw', { value: 1 })\n",
+      },
+      ['modules/work-items/ui.js: not measured: CommonJS surface'],
+      [],
+      { 'modules/work-items/server.js': { unconsumed: ['Server'] }, 'modules/work-items/client.js': { unconsumed: ['Client'] } }
+    )
+    expectReport(
+      'object keys named module and exports do not turn a module and its declarations into CommonJS',
+      {
+        [WORK + 'server.mjs']: "console.log({ module: 'side', exports: [], url: import.meta.url })\n",
+        [WORK + 'server.d.mts']: 'export type Model = string\nexport type Unused = number\n',
+        [WORK + 'client.js']: "module['exports'].draw = 1\n",
+        [WORK + 'ui.js']: 'exports.label = 1\n',
+        [ROUTE + 'types/page.ts']: "import type { Model } from '@/modules/work-items/server.mjs'\n",
+      },
+      ['modules/work-items/client.js: not measured: CommonJS surface', 'modules/work-items/ui.js: not measured: CommonJS surface'],
+      ['modules/work-items/server.mjs: not measured'],
+      { 'modules/work-items/server.mjs': { outside: ['Model'], unconsumed: ['Unused'] } }
     )
     expectReport(
       'a parameter named require or module is not a CommonJS loader',
