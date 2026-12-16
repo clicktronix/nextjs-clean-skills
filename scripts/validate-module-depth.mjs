@@ -726,6 +726,27 @@ try {
       { [SERVER]: { outside: ['NsType', 'nsA', 'nsB', 'nsC'], unconsumed: ['unusedNs'] } }
     )
     expectReport(
+      'comma expressions discard earlier loads and preserve the last value only when used',
+      {
+        [WORK + 'server.ts']: 'export const first = 1\n',
+        [WORK + 'client.ts']: 'export const second = 1\n',
+        [WORK + 'ui.ts']: 'export const third = 1\n',
+        [WORK + 'rsc.ts']: 'export const read = 1, unused = 2\n',
+        [ROUTE + 'viewer/page.ts']:
+          "require('@/modules/work-items/server'), require('@/modules/work-items/client')\n" +
+          "void (import('@/modules/work-items/ui'), otherCall())\n" +
+          "export const selected = (otherCall(), require('@/modules/work-items/rsc')).read\n",
+      },
+      [],
+      [],
+      {
+        [SERVER]: { unconsumed: ['first'] },
+        'modules/work-items/client.ts': { unconsumed: ['second'] },
+        'modules/work-items/ui.ts': { unconsumed: ['third'] },
+        'modules/work-items/rsc.ts': { outside: ['read'], unconsumed: ['unused'] },
+      }
+    )
+    expectReport(
       'discarded destructuring assignments select only the named exports',
       {
         [WORK + 'server.ts']: 'export const used = 1, other = 2, third = 3, unused = 4\n',

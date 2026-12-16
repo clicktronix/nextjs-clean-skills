@@ -521,8 +521,9 @@ function discardsResult(expression) {
 function valueReads(start, promise = false) {
   const node = outermost(start)
   const parent = node.parent
-  // A statement, or `void`, drops the value: the module was loaded for its effects and no name is read.
-  if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return new Set()
+  if (discardsResult(node)) return new Set()
+  // Only the last operand of a sequence can supply a value to its enclosing expression.
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.CommaToken) return valueReads(parent, promise)
   if (ts.isAwaitExpression(parent) && promise) return valueReads(parent)
   if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) {
     const name = memberName(parent)
