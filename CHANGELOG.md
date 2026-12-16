@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [4.9.0](https://github.com/clicktronix/nextjs-clean-skills/compare/v4.8.0...v4.9.0) (2026-12-16)
+
+
+### Features
+
+* depth gates for route-private code, surface consumption and interface tests ([#58](https://github.com/clicktronix/nextjs-clean-skills/issues/58)) ([3865cef](https://github.com/clicktronix/nextjs-clean-skills/commit/3865cef0086df8e56885eaa7f521c15b1377c68e))
+
 ## [4.8.0](https://github.com/clicktronix/nextjs-clean-skills/compare/v4.7.3...v4.8.0) (2026-11-23)
 
 
