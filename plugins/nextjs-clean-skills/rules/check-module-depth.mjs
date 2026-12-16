@@ -191,12 +191,20 @@ function commonJsBinding(identifier) {
   const source = identifier.getSourceFile()
   const flags = ts.SymbolFlags.Value | ts.SymbolFlags.Alias
   const symbol = checkerOf(source).resolveName(identifier.text, identifier, flags, false)
-  return !symbol || symbol.valueDeclaration === source || Boolean(symbol.flags & ts.SymbolFlags.ModuleExports)
+  // JavaScript also has a synthetic require with no lexical declaration.
+  return !symbol?.declarations?.length || symbol.valueDeclaration === source || Boolean(symbol.flags & ts.SymbolFlags.ModuleExports)
 }
 
 function loadsCommonJs(expression, literal) {
   const callee = ts.skipOuterExpressions(expression)
   return requireTarget(callee, literal) && commonJsBinding(ts.isIdentifier(callee) ? callee : callee.expression)
+}
+
+function memberName(access) {
+  if (ts.isPropertyAccessExpression(access)) return access.name.text
+  if (!ts.isElementAccessExpression(access)) return null
+  const key = ts.skipOuterExpressions(access.argumentExpression)
+  return ts.isStringLiteralLike(key) ? key.text : null
 }
 
 // What a private file does: the markers that make it behaviour rather than presentation.
@@ -305,14 +313,12 @@ function markersOf(parsed) {
   const calleeName = (callee) => {
     const bare = ts.skipOuterExpressions(callee)
     if (ts.isIdentifier(bare)) return boundName(bare)
-    if (!ts.isPropertyAccessExpression(bare) && !ts.isElementAccessExpression(bare)) return null
-    const key = ts.isPropertyAccessExpression(bare) ? bare.name : ts.skipOuterExpressions(bare.argumentExpression)
-    if (ts.isElementAccessExpression(bare) && !ts.isStringLiteralLike(key)) return null
-    if (!MARKER_CALLEES.has(key.text)) return null
+    const name = memberName(bare)
+    if (!MARKER_CALLEES.has(name)) return null
     const owner = ts.skipOuterExpressions(bare.expression)
-    if (key.text === 'fetch') return fromGlobal(owner) ? key.text : null
+    if (name === 'fetch') return fromGlobal(owner) ? name : null
     // An imported namespace (or a global such as React) can carry a marker. A local UI object cannot.
-    return fromModule(owner) || (ts.isIdentifier(owner) && !declarationOf(owner)) ? key.text : null
+    return fromModule(owner) || (ts.isIdentifier(owner) && !declarationOf(owner)) ? name : null
   }
   prologue(parsed.statements)
   const visit = (node) => {
@@ -485,14 +491,15 @@ function indexedTypeReads(type) {
   while (ts.isParenthesizedTypeNode(type.parent)) type = type.parent
   const parent = type.parent
   if (!ts.isIndexedAccessTypeNode(parent) || parent.objectType !== type) return ALL
-  const index = parent.indexType
-  const keys = ts.isUnionTypeNode(index) ? index.types : [index]
   const names = new Set()
-  for (const key of keys) {
-    if (!ts.isLiteralTypeNode(key) || !ts.isStringLiteralLike(key.literal)) return ALL
+  const collect = (key) => {
+    if (ts.isParenthesizedTypeNode(key)) return collect(key.type)
+    if (ts.isUnionTypeNode(key)) return key.types.every(collect)
+    if (!ts.isLiteralTypeNode(key) || !ts.isStringLiteralLike(key.literal)) return false
     names.add(key.literal.text)
+    return true
   }
-  return names
+  return collect(parent.indexType) ? names : ALL
 }
 
 // What a value that stands for a loaded module is read for: the names, or ALL once it escapes
@@ -663,18 +670,24 @@ function isCommonJs(file) {
     let node = ts.skipOuterExpressions(expression)
     let key
     while (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
-      const member = ts.isPropertyAccessExpression(node) ? node.name : ts.skipOuterExpressions(node.argumentExpression)
-      key = ts.isPropertyAccessExpression(node) || ts.isStringLiteralLike(member) ? member.text : undefined
+      key = memberName(node)
       node = ts.skipOuterExpressions(node.expression)
     }
     if (!ts.isIdentifier(node) || !(node.text === 'exports' || (node.text === 'module' && key === 'exports'))) return false
     return commonJsBinding(node)
   }
+  const writesExportObject = (call) => {
+    const callee = ts.skipOuterExpressions(call.expression)
+    const method = memberName(callee)
+    if (!['assign', 'defineProperties', 'defineProperty'].includes(method)) return false
+    if (call.arguments.length < (method === 'defineProperty' ? 3 : 2)) return false
+    const owner = ts.skipOuterExpressions(callee.expression)
+    if (!ts.isIdentifier(owner) || owner.text !== 'Object' || !exportTarget(call.arguments[0])) return false
+    return !checkerOf(parsed).resolveName('Object', owner, ts.SymbolFlags.Value | ts.SymbolFlags.Alias, false)
+  }
   const assigns = (node) => {
     if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind) && exportTarget(node.left)) return true
-    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) &&
-        ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Object' &&
-        node.expression.name.text === 'defineProperty' && node.arguments.length === 3 && exportTarget(node.arguments[0])) return true
+    if (ts.isCallExpression(node) && writesExportObject(node)) return true
     return Boolean(ts.forEachChild(node, assigns))
   }
   return assigns(parsed)
@@ -774,15 +787,31 @@ function staticPrefixes(prefix, importer) {
       const at = pattern.indexOf('*')
       return targets.map((target) => {
         const targetStar = target.indexOf('*')
-        return { fixed: at === -1 ? pattern : pattern.slice(0, at), exact: at === -1, base, head: targetStar === -1 ? target : target.slice(0, targetStar), star: targetStar !== -1 }
+        return {
+          fixed: at === -1 ? pattern : pattern.slice(0, at),
+          suffix: at === -1 ? '' : pattern.slice(at + 1),
+          exact: at === -1,
+          base,
+          head: targetStar === -1 ? target : target.slice(0, targetStar),
+          tail: targetStar === -1 ? '' : target.slice(targetStar + 1),
+          star: targetStar !== -1,
+        }
       })
     }),
   ]
   const places = []
   for (const expansion of expansions) {
-    const { fixed, exact, head, star } = expansion
+    const { fixed, exact, head, star, suffix = '', tail = '' } = expansion
     if (exact ? prefix === fixed : prefix.startsWith(fixed)) {
-      const text = star ? head + prefix.slice(fixed.length) : head
+      const capture = prefix.slice(fixed.length)
+      // The fixed text may already include part of a wildcard's suffix. For sales- plus
+      // a variable matching *-server, both sales and a longer sales-* name are possible.
+      for (let size = 1; star && size <= Math.min(capture.length, suffix.length); size++) {
+        if (capture.endsWith(suffix.slice(0, size))) {
+          places.push(place(expansion.base, head + capture.slice(0, -size) + tail))
+        }
+      }
+      const text = star ? head + capture : head
       places.push(place(expansion.base, text, text.endsWith('/') || (star && prefix.endsWith('/'))))
     } else if (fixed.startsWith(prefix)) places.push(place(expansion.base, head, star && (head === '' || head.endsWith('/'))))
   }
@@ -886,7 +915,7 @@ function surfaceConsumptionSection() {
     }
     for (const [surface, files] of named) {
       for (const [file, members] of implementationGroups(files)) {
-        const entry = { file, capability: directory.name, surface, names: new Set(), outside: new Set(), own: new Set(), commonjs: isCommonJs(file) }
+        const entry = { file, capability: directory.name, surface, names: new Set(), outside: new Set(), own: new Set(), commonjs: members.some(isCommonJs) }
         for (const member of entry.commonjs ? [] : members) {
           const found = exportsOf(member)
           unmeasured.push(...found.unmeasured)

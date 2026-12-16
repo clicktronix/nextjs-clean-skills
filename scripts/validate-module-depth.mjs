@@ -191,6 +191,7 @@ try {
           '~missing/*': ['src/modules/prefix-miss/*'],
           '~find/*/catalog': ['src/modules/*/missing.ts'],
           '~api/*-server': ['src/modules/*/server.ts'],
+          '~api/*-client': ['src/modules/*/client.ts'],
         },
         contract: {
           sourceRoot: 'src',
@@ -826,6 +827,63 @@ try {
       [],
       [],
       { [SERVER]: { outside: ['starOne', 'starTwo'], unconsumed: ['default'] } }
+    )
+    expectReport(
+      'synthetic loaders in JavaScript count across sections and lexical parameters stay local',
+      {
+        [WORK + 'server.ts']: 'export const first = 1, second = 2, ignored = 3, third = 4\n',
+        [ROUTE + 'viewer/plain.js']: 'module.exports = require(' + alias + ').third\n',
+        [WORK + 'read.test.cjs']: "const value = require('./server').first\n",
+        [ROUTE + 'owner/_internal/view.js']: 'exports.label = 1\n',
+        [ROUTE + 'viewer/page.cjs']:
+          "require('../owner/_internal/view')\n" +
+          'module.exports = [require(' + alias + ').first, module.require(' + alias + ').second]\n' +
+          'function local(require) { return require(' + alias + ').ignored }\n',
+      },
+      ['cross-route:', '1 test file, 1 through surfaces'],
+      [],
+      { [SERVER]: { outside: ['first', 'second', 'third'], unconsumed: ['ignored'] } }
+    )
+    expectReport(
+      'wildcard suffix overlaps the known prefix without claiming unrelated capabilities',
+      {
+        'src/modules/sales/server.ts': 'export const read = 1\n',
+        'src/modules/sales/client.ts': 'export const show = 1\n',
+        'src/modules/billing/server.ts': 'export const unrelated = 1\n',
+        [ROUTE + 'buyer/page.ts']: 'export const load = target => import(`~api/sales-${target}`)\n',
+      },
+      ['not measured: an unmeasured import could reach sales', 'unmeasured: 1 import'],
+      [],
+      { 'modules/sales/server.ts': {}, 'modules/sales/client.ts': {}, 'modules/billing/server.ts': { unconsumed: ['unrelated'] } }
+    )
+    expectReport(
+      'grouped literal keys select only the indexed names, including nested union members',
+      {
+        [WORK + 'server.ts']: 'export const used = 1, unused = 2\n',
+        [WORK + 'client.ts']: 'export const used = 1, alt = 2, unused = 3\n',
+        [ROUTE + 'viewer/page.ts']:
+          "import * as api from '@/modules/work-items/server'\n" +
+          "export type X = (typeof api)[('used')]\n" +
+          "export type Y = (typeof import('@/modules/work-items/client'))[('used' | ('alt'))]\n",
+      },
+      [],
+      [],
+      {
+        [SERVER]: { outside: ['used'], unconsumed: ['unused'] },
+        'modules/work-items/client.ts': { outside: ['used', 'alt'], unconsumed: ['unused'] },
+      }
+    )
+    expectReport(
+      'export object writes and export-equals declarations identify CommonJS surfaces',
+      {
+        [WORK + 'server.js']: 'Object.assign(module.exports, { read: () => 1 })\n',
+        [WORK + 'client.js']: "Object.defineProperties(exports, { title: { value: 'Hi' } })\n",
+        [WORK + 'client.d.ts']: 'export declare const title: string\n',
+        [WORK + 'ui.js']: 'const data = 1\n',
+        [WORK + 'ui.d.ts']: 'declare const data: number\nexport = data\n',
+        [ROUTE + 'viewer/page.ts']: 'export default () => null\n',
+      },
+      ['server.js: not measured: CommonJS surface', 'client.js: not measured: CommonJS surface', 'ui.js: not measured: CommonJS surface']
     )
     expectReport(
       'module.require is read like require, by member and by destructuring',
