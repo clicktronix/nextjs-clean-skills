@@ -374,10 +374,11 @@ function routePrivateSection() {
     }
   }
 
-  // The primary marker: a file under another route's subtree reads this route's private code.
-  // Same route and ancestors are not another route. A descendant is the route's own subtree, unless
-  // two or more child subtrees read private code of their ancestor: that code is hoisted reuse.
-  // A specifier the resolver cannot settle names no file and marks nothing.
+  // Count call sites before adding reuse markers. Shared layout alone says nothing about behaviour.
+  const withPrivateCode = [...routes.values()].filter((route) => route.files.length > 0)
+  const withBehaviour = withPrivateCode.filter((route) => route.markers.size > 0)
+
+  // Show sibling imports and ancestor files read from multiple child subtrees separately.
   const readers = new Map()
   for (const importer of sources) {
     const from = routeOf(importer).parts
@@ -407,8 +408,6 @@ function routePrivateSection() {
     note(owner.markers, 'hoisted', { text: posixOf(target) + ' imported by ' + importers.join(', ') })
   }
 
-  const withPrivateCode = [...routes.values()].filter((route) => route.files.length > 0)
-  const withBehaviour = withPrivateCode.filter((route) => route.markers.size > 0)
   const withConvention = [...routes.values()].filter((route) => route.convention.size > 0)
   const lines = []
   const flagged = [...routes.values()].filter((route) => route.markers.size > 0 || route.convention.size > 0)
@@ -426,8 +425,8 @@ function routePrivateSection() {
       lines.push('  in convention files: ' + files.join(', '))
     }
   }
-  if (withBehaviour.length === 0) lines.push('no route-private behaviour (' + withPrivateCode.length + ' routes with private code walked)')
-  else lines.push(withBehaviour.length + ' of ' + withPrivateCode.length + ' routes with private code carry behaviour')
+  if (withBehaviour.length === 0) lines.push('no route-private behaviour markers')
+  else lines.push('routes with behaviour markers in private code: ' + withBehaviour.length + ' of ' + withPrivateCode.length)
   if (withConvention.length > 0) {
     lines.push(withConvention.length + (withConvention.length === 1 ? ' route carries' : ' routes carry') + ' markers in convention files')
   }

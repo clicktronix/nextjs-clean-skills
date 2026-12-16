@@ -2,16 +2,16 @@
 
 **Scope: stack (Next.js App Router)**
 
-Tests cross the same surface as production callers:
+Test a public API as its callers use it. Choose the narrowest test that can catch the failure.
 
 | Surface | Assert | Run against |
 | --- | --- | --- |
 | domain | pure invariants, calculations | no runtime |
-| application operation (disposable, see below) | policy and projection outcomes | dependency fakes |
+| application operation | policy and projection outcomes | dependency fakes |
 | local private store | queries, policies, transactions, row mapping | real local engine, never faked |
 | privileged cached read | a scope never returns another scope's rows | real local engine seeded with two scopes |
-| remote adapter (disposable, see below) | timeout, retry, auth, mapping, cancellation | fake server/provider contract |
-| trusted `server.ts` surface | explicit identity, policy, mapping, silent propagation | the surface; provider faked at the package |
+| remote adapter | timeout, retry, auth, mapping, cancellation | fake server/provider contract |
+| trusted `server.ts` surface | explicit identity, policy, mapping, silent propagation | public API with a fake provider |
 | RSC, Route Handler, or action | channel decoding, native result, report once | capability surface |
 | stream | commit, cancellation, idle timeout, resume | event generator |
 | job | retry, deadline, idempotency, dead-letter | worker harness |
@@ -19,24 +19,25 @@ Tests cross the same surface as production callers:
 | UI | rendered behavior and accessibility | public data/action contract |
 | e2e | route, auth, store, browser, build | real stack |
 
-Assert outcomes, not call mechanics, unless the call is the rule: a dependent read after derived
-IDs, no retry of a non-idempotent request, one cache invalidated.
+Check call counts or order only when required, e.g. charge once.
 
-An operation with no observable policy fails the deletion test; test the store or surface instead.
+Use a fake server, replace the provider package or inject an adapter at an existing boundary.
+Mocking private paths couples tests to file layout. For trusted calls, use the project's
+[identity fixture](../../../../docs/architecture-contract.md#shared-admission).
 
-## The lock and disposable tests
+## Refactoring without losing coverage
 
-Interface tests (through a surface, including `ui.ts` and `client.ts`), domain and local-store tests
-pin behaviour and stay. Operation tests over fakes and private adapter, helper or sub-component
-tests are disposable: one may go once an interface test passes on the source tree and after the
-change and fails when one named mutation breaks the pinned behaviour. Replace a provider at the
-package or a fake server, never a private path. Issue `RequestIdentity` in a development artifact
-such as `shared/server/request-identity.fixture.ts`, through the reason-taking factory so a
-trusted `server.ts` accepts it; production never imports it and no surface exports a minting helper.
+Cover untested outcomes at risk before moving code, including cancellation or denied access
+where relevant. Run tests before and after. Preserve interface, domain and local-store coverage.
+Keep private tests for failures the public tests miss.
 
-## Moving existing behaviour
+Before removing a redundant private test during migration:
 
-Record the relevant tests on the source tree; rerun them after the move. Add negative
-cases where the move risks changing policy, ordering, cancellation, mapping or runtime wiring.
-A mutation proves an uncertain assertion; only a deletion requires one.
-Keep a Hook wiring test when behaviour moves out of React.
+1. Match each outcome to a retained caller test. An existing route, action or public function
+   works before a new capability API exists.
+2. Run it before and after the move with the same consumer assertions.
+3. Temporarily break the rule. Confirm the test fails for that reason, restore and rerun.
+   Each failure proves only the outcome it exercised.
+
+Routine edits need no mutation. Update tests for intentional rule changes or removals.
+Keep a wiring test when a Hook still connects the UI to extracted logic.

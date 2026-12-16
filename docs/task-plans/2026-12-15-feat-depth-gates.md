@@ -35,11 +35,11 @@ Mutation: test-file exclusion removed → "testOnly was not reported as unconsum
 Blocked by: 2
 Owned paths: docs/architecture-contract.md, docs/adoption-and-enforcement.md, rules/README.md, plugins/nextjs-clean-skills/skills/designing-architecture/SKILL.md, plugins/nextjs-clean-skills/skills/designing-architecture/references/placement/capability-granularity.md, plugins/nextjs-clean-skills/skills/designing-architecture/references/quality/testing-by-capability.md, plugins/nextjs-clean-skills/skills/creating-react-components/references/component-testing.md, plugins/nextjs-clean-skills/skills/migrating-architecture/SKILL.md, plugins/nextjs-clean-skills/skills/migrating-architecture/references/move-and-verify.md, tests/scenarios/designing-architecture
 Deciding check: node scripts/validate-docs.mjs && node scripts/lint-no-content-duplication.mjs && node scripts/lint-provenance.mjs && node scripts/validate-scenarios.mjs
-Delivers: an agent reading the skills learns when route-private code moves to a capability, which tests pin behaviour, and that a migration deletes a disposable test only after an interface test pins it
+Delivers: an agent reading the skills learns when route-private code moves to a capability, how to preserve each tested outcome and when private coverage is redundant
 
 - [x] The route-private rule is stated once in the contract and applied in capability-granularity.md
-- [x] testing-by-capability.md and component-testing.md name interface, domain and local-store tests as the lock, provider replacement at the package or a fake server, and a test-only identity factory
-- [x] migrating-architecture lists check-module-depth.mjs among advisory scripts and gates deletion of a disposable test
+- [x] testing-by-capability.md and component-testing.md preserve interface, domain and local-store coverage. Test fixtures use existing identity and provider boundaries.
+- [x] migrating-architecture lists check-module-depth.mjs among advisory scripts and requires proof before dropping redundant coverage
 - [x] Two new scenarios validate; no private provenance
 Evidence: node scripts/validate-docs.mjs && node scripts/lint-no-content-duplication.mjs && node scripts/lint-provenance.mjs && node scripts/validate-scenarios.mjs → docs ok (22 files, 224 internal links, 24 diagrams) … scenarios ok (31, evidence counts match 23 architecture scenarios) @ d57731e
 

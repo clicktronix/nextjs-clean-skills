@@ -213,21 +213,22 @@ one-model, one-framing result is targeted evidence rather than a new release gat
 
 Measured on 2026-12-15 on one production adopter of release 4.8.0, private like the products above.
 Its 23 capabilities held about 137 000 production lines; route-private code held about 95 600 more.
-An initial manual count found 793 test files with private imports and 19 with only surface
-imports. The report below uses resolved imports and separates domain files.
 
-`rules/check-module-depth.mjs` on the same commit reported 11 of 44 routes with private code
-carrying behaviour (providers, query hooks, `fetch`) and 20 private files an ancestor route keeps for
-two or more child subtrees; there was no cross-route import, which the adopter's own lint forbids. It
-sorted 1 728 surface names into 1 409 consumed outside, 39 consumed only by their capability, 156
-actions or query keys routed inward and 124 unconsumed, with no unmeasured import, and 918 capability
-test files into 22 importing their own surfaces without private files, 190 domain, 688 importing
-other private files and 18 without a direct production import from their capability. These are
-import categories. They cannot establish behaviour coverage or count tests in routes.
-A second sample of 10 unconsumed names and 5 flagged routes agreed with the source. Some
-names appeared in tests or stories. A marker identifies code to inspect and does not establish
-that the route needs to change.
+`rules/check-module-depth.mjs` found behaviour markers in 10 of 44 routes with private code.
+It also found 20 files used by multiple child subtrees and no cross-route imports. Shared layout
+alone does not count as a behaviour marker.
 
-This motivates the route-private rule, the consumption report and interface tests as the lock. It does
-not show that moving route-private behaviour or narrowing surfaces improves the adopter; no such change
-was measured.
+| Export usage | Names |
+| --- | ---: |
+| Outside the capability | 1,409 |
+| Only inside the capability | 39 |
+| Actions or query keys routed inward | 156 |
+| No observed consumer | 124 |
+| Total | 1,728 |
+
+All imports were measured. Of 918 capability test files, 22 used only their own public surfaces,
+190 reached domain code, 688 imported other private files and 18 had no direct production import
+from their capability. These counts describe imports, not coverage.
+
+A source check of 10 names with no observed consumer and 5 flagged routes confirmed the signals.
+Some names appeared only in tests or stories. Each move still needs an ownership decision.

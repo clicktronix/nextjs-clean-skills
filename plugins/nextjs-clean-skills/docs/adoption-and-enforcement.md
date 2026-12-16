@@ -71,9 +71,8 @@ Review and focused tests still decide:
 - whether an operation passes the deletion test;
 - whether a port speaks application language;
 - whether a public surface actually narrows;
-- whether shared code has at least two real capability consumers, identical semantics and
-  lifecycle, no natural capability owner, a named maintainer, and a lower coordination cost than
-  duplication;
+- whether [shared admission](./architecture-contract.md#shared-admission) applies, including the
+  exception for infrastructure;
 - whether auth policy is correct;
 - whether validation happens exactly once per trust transition;
 - whether one failure is reported once;
@@ -84,11 +83,8 @@ Review and focused tests still decide:
 
 Do not add a syntactic proxy merely to claim these properties are linted.
 
-Two advisory reports give evidence for some of these without gating anything and sit outside the
-enforcement floor: `rules/check-module-cohesion.mjs` for directory shape and
-`rules/check-module-depth.mjs` for route-private behaviour, surface consumption and test coupling
-(which capability tests cross only root surfaces). Both exit 0 with
-findings ([`rules/README.md`](../rules/README.md)).
+Optional [reports](../rules/README.md#optional-reports) highlight layout, route behaviour,
+export usage and test imports. A finding alone never blocks a migration.
 
 ## Boundary Violations
 
@@ -111,7 +107,7 @@ Move a file only when ownership changes. A re-export does not launder an illegal
 1. Inventory the current stack, routes, product capabilities, aliases, and server/client boundaries.
 2. Preserve existing schema, form, UI, cache, and provider libraries.
 3. Choose one complete capability as the pilot.
-4. Record its current files and the touch set for one ordinary follow-up change.
+4. Record its current files. For an optional comparison, list the files an ordinary follow-up change would touch.
 5. Move product behavior under one module root; introduce only segments with actual responsibilities.
 6. Publish only the runtime surfaces used by real consumers.
 7. Install the rules with the plugin's `install-rules` command, which also leaves a pointer to the
@@ -119,7 +115,7 @@ Move a file only when ownership changes. A re-export does not launder an illegal
    checks for the pilot. In a half-migrated repository,
    warn everywhere and error only on migrated roots ([`rules/README.md`](../rules/README.md#census-scope)).
 8. Run the repository’s applicable checks (types, lint, tests, build) and the real workflow.
-9. Compare change radius, forwarding wrappers, auth/reporting duplication, and runtime behavior.
+9. Check for forwarding wrappers, duplicated auth or reporting, and runtime changes. Compare file counts only with a baseline.
 10. Accept, revise, or reject the architecture before migrating another capability.
 
 Do not combine adoption with an unrequested framework or library migration.
@@ -157,23 +153,23 @@ architecture in agent-only instructions.
 
 ## Review A Change
 
-Review in this order; the first "no" is the finding, and the later questions are moot until it is
-fixed.
+Review the boundaries the change touches. Follow the Yes branch for inapplicable questions. Report concrete problems
+together so the author can fix them in one pass.
 
 ```mermaid
 flowchart TB
   accTitle: Review an architecture change
   accDescr: Review ownership, module boundaries, semantic depth, runtime behavior, trust, shared admission, and verification in order.
   Start["Review change"]
-  Owner{"One discoverable<br/>capability owner?"}
+  Owner{"Clear owner for<br/>each change?"}
   Public{"Cross-module imports use<br/>narrow root surfaces?"}
-  Depth{"Operations and ports pass<br/>their gates?"}
+  Depth{"Do added layers hide<br/>a real decision?"}
   Runtime{"Channel-native behavior<br/>preserved?"}
   Auth{"Auth at channel, policy,<br/>and store boundaries?"}
   Shared{"Shared code passes admission<br/>and has a demotion path?"}
-  Tests{"Outcome tests and runtime<br/>poisoning checks pass?"}
+  Tests{"Relevant tests and runtime<br/>boundary checks pass?"}
   Accept["Architecture is coherent"]
-  Block["Any No<br/>Request changes"]
+  Block["Identify the problem<br/>and continue review"]
 
   Start --> Owner
   Owner -->|Yes| Public

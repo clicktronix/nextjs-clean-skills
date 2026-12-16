@@ -192,6 +192,7 @@ is the team's choice.
 | Used by | Placement |
 | --- | --- |
 | one route | `app/<route>/_components` |
+| child routes sharing layout or navigation | nearest common layout or its `_components` folder |
 | one capability across routes | `modules/<capability>/ui` and `ui.ts` |
 | several capabilities with identical product meaning | admitted `shared/ui` |
 | independently shipped products | versioned design-system package |
@@ -223,6 +224,8 @@ never imports server modules or provider credentials.
 - Respect reduced motion and avoid animation that obscures state changes.
 
 ## UI Verification
+
+Check the states and boundaries affected by the change.
 
 1. Server and client boundaries compile without server code in browser bundles.
 2. Loading, empty, success, expected failure, and unexpected failure states render.

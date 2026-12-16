@@ -2,11 +2,8 @@
 
 **Scope: portable**
 
-Name the capability before creating files. Start from the terms product docs, code, and the task
-already use; if one term names different concepts, separate them by observable behavior first. Test
-each candidate boundary with one concrete creation, change, deletion, authorization, or lifecycle
-scenario before fixing the owner. Broad `lib`, `utils`, and `services` directories are migration
-buckets, not destinations.
+Use the product’s vocabulary. If a term has two meanings, compare one real case where their
+lifecycles or permissions differ.
 
 ### Capability Boundary Gate
 
@@ -27,20 +24,13 @@ by themselves. Size and file count are warning signals, not boundary tests. For 
 kinds edited by the same actor under one policy and lifecycle normally belong to one capability
 unless the product gives them independent workflows or policy.
 
-**Verification: review-only.** Name the actor goal, business outcome, policy, lifecycle, change
-authority, and public contract used to keep or split the concepts. Reject a boundary justified only
-by tables, CRUD, routes, providers, or file count. Path rules can protect the selected ownership
-boundary; they cannot infer it from code.
+For a disputed boundary, explain which decision would change independently. Static checks
+can enforce the chosen boundary, but only a reviewer can assess ownership.
 
 ### Route-Private Behaviour
 
-Before code stays private to a route, apply
-[Route-Private Code](../../../../docs/architecture-contract.md#route-private-code). Name the owner
-with the gate above: behaviour goes to a capability, reached through its surface. Presentation that
-belongs to one capability stays in that capability's `ui`, even when two routes render it.
-Presentation two routes need that has no owning capability goes to `shared/ui` once
-[shared admission](../../../../docs/architecture-contract.md#shared-admission) passes; do not leave
-it in place with a second route importing it.
-
-**Verification: review-only.** The route-private section of `rules/check-module-depth.mjs` lists
-routes to examine; a flagged route is a question, not a defect, and its line counts are context.
+Apply [Route-Private Code](../../../../docs/architecture-contract.md#route-private-code).
+Shared navigation can stay in the common layout. A purchase limit belongs to the ordering
+capability even if only one screen checks it. Reusable UI owned by a capability goes through
+`ui.ts`. Use [shared admission](../../../../docs/architecture-contract.md#shared-admission)
+for capability-neutral UI.

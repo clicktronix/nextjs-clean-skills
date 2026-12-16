@@ -293,18 +293,24 @@ if (files.includes(VERIFY)) {
   check(full.calls.length === 2 && full.calls.includes('review') && full.calls.includes('radius'), `${VERIFY}: review and radius run, nothing else; got ${JSON.stringify(full.calls)}`)
   check(full.prompts.every(p => p.prompt.includes(recordA)), `${VERIFY}: both readers must be handed the same record path`)
   check(full.prompts.every(p => !/bun run|npm run|npx |eslint |tsc /.test(p.prompt.replace(/Do NOT run those commands yourself/g, ''))), `${VERIFY}: no prompt may tell an agent to run the heavy check`)
-  const other = await runBody(source, { args: { ...base, recordPath: recordB, ordinaryChange: 'add a field' } })
+  const other = await runBody(source, { args: { ...base, recordPath: recordB, ordinaryChange: 'add a field', baselineRadius: '7 files' } })
   check(other.prompts.every(p => p.prompt.includes(recordB) && !p.prompt.includes(recordA)), `${VERIFY}: a different record reaches both readers and the old one reaches neither`)
 
   const noRadius = await runBody(source, { args: { ...base, recordPath: recordA } })
   check(noRadius.calls.length === 1 && noRadius.calls[0] === 'review' && noRadius.result.radius === null, `${VERIFY}: without ordinaryChange only the review runs and radius is null, not guessed`)
+
+  for (const partial of [{ ordinaryChange: 'add a field' }, { baselineRadius: '7 files' }]) {
+    const one = await runBody(source, { args: { ...base, recordPath: recordA, ...partial } })
+    check(one.calls.join() === 'review' && one.result.radius === null && !one.result.noVerdict.includes('radius'),
+      `${VERIFY}: skip the optional comparison when either input is missing`)
+  }
 
   const stale = await runBody(source, { args: { ...base } })
   check(stale.calls.length === 0 && stale.result && /recordPath/.test(stale.result.error || ''), `${VERIFY}: a missing record is refused before any agent`)
   const badCap = await runBody(source, { args: { ...base, capability: 'Work_Items', recordPath: recordA } })
   check(badCap.calls.length === 0 && badCap.result && typeof badCap.result.error === 'string', `${VERIFY}: a non-kebab capability is refused`)
 
-  const dead = await runBody(source, { args: { ...base, recordPath: recordA, ordinaryChange: 'x' }, overrides: { review: null } })
+  const dead = await runBody(source, { args: { ...base, recordPath: recordA, ordinaryChange: 'x', baselineRadius: '7 files' }, overrides: { review: null } })
   check(dead.result && dead.result.review === null && dead.result.noVerdict.includes('review') && !dead.result.error, `${VERIFY}: a reviewer that returns nothing is "no verdict", not an error of the run`)
   check(dead.result.radius && dead.result.radius.direction, `${VERIFY}: the other reader's answer survives a dead reviewer`)
   const exhausted = await runBody(source, { args: { ...base, recordPath: recordA }, overrides: { review: { verdict: 'sound', findings: [], recordId: 'r', budgetExhausted: true } } })

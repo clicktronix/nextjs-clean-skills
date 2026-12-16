@@ -36,16 +36,20 @@ files in its own repository:
 node "$PLUGIN/bin/migration.mjs" install-rules --repo .
 ```
 
-`$PLUGIN` is the installed plugin root. The command writes the rule files and this README to
-`rules/`, the contract documents to `rules/docs/` with their links re-pointed, the contract
-template to `rules/architecture-contract.json` when the project has none, and a short pointer
-block to `AGENTS.md` (`--instructions <file>` names another instruction file), so an agent that
-does not have the plugin still learns that the contract exists, where its text is and how it is
-checked. The same command is the update: it replaces everything it installed, keeps the project's
-contract and stamps it with the installed release. A contract the new rules would refuse stops it
-before anything is written: it exits non-zero naming what the contract lacks, and the project keeps
-its working lint until the contract is completed. `rules/.installed.json` records what it wrote, so a file a later release drops is
-removed and a file the project keeps under `rules/` is not.
+Run the installer from the project root. Set `PLUGIN` to the installed plugin directory.
+It writes the rules, their documentation, a default profile if missing and a link in `AGENTS.md`
+(use `--instructions <file>` for a different instruction file).
+
+Save local edits before running the installer. It overwrites every destination it ships,
+including files copied by hand. The `replaced` list reports those files after the write.
+The installer keeps the project profile and uses `rules/.installed.json` to remove obsolete
+managed files. For customized rules, install into a temporary project first, compare files
+and port the changes you need. Rerun your boundary tests.
+
+An incompatible profile stops the update before any files change. Compare the missing fields with
+the template. Set `providerPackages`, `serverPackages` and `channelSurfaces` from the project's
+actual dependencies and channels. Use `[]` for `providerPackages` if there are no provider SDKs.
+Run the installed checkers below from the project so they use its TypeScript dependency.
 
 Spread both configs after the base flat ESLint configs. The project is the nearest `package.json`
 above `rules/` and the contract is `rules/architecture-contract.json`:
@@ -96,106 +100,13 @@ resolve, such as an asset.
 All ESLint globs, ownership checks, cycle checks, and database subjects derive from these fields.
 `contractVersion` records the originating rules release and is maintained by `sync-version.mjs`.
 
-Add the checkers to the same CI command:
+Add these checks to CI. The last command applies to Supabase projects.
 
 ```bash
 node rules/check-module-cycles.mjs
 node rules/check-dependency-classification.mjs
 node rules/check-database-resources.mjs
 ```
-
-For optional layout advice, run separately:
-
-```bash
-node rules/check-module-cohesion.mjs
-```
-
-The advisor walks capabilities under `moduleRoot` and admitted roots under `sharedRoot`.
-It reports empty directories, apparently test-support-only directories, and adjacent `lib.ts`
-/ `lib/`. These are naming heuristics: tests may belong to a neighbouring production file,
-and source files in `fixtures/` may run in production. Only the deepest observation is reported.
-Recommendations exit 0; configuration or execution errors (including a missing contract or
-`moduleRoot`) are nonzero. A successful run does not prove semantic cohesion. Do not use these
-observations as a migration acceptance gate; review consumers and responsibilities before changing
-anything. See `designing-architecture/references/placement/module-cohesion.md`.
-
-For the depth report, run separately:
-
-```bash
-node rules/check-module-depth.mjs
-```
-
-Findings return exit code 0. A configuration error returns 2. If an older profile lacks
-`providerPackages`, `serverPackages` or `channelSurfaces`, run the installation command above
-in a disposable project. Use the template to identify missing keys. Populate them from your
-actual runtime dependencies and request channels. A project with no provider SDKs can set
-`providerPackages` to `[]`.
-
-Before updating, compare the generated files with your local rules. The installer replaces
-managed files, including any edits to them. For customized rules, port the changes manually
-and run your boundary tests. For unmodified rules, rerun the installer in your project.
-Then run `node rules/check-dependency-classification.mjs` from the project root so the installed
-checker can load the project's TypeScript dependency.
-
-It prints three sections. Line counts are context; no count is a threshold.
-
-- `route-private behaviour` walks every `_`-prefixed folder under `appRoot` and every non-convention
-  file of a route segment. A route is listed when another route's subtree imports its private code
-  (the primary marker, which no lint rule sees), or when that code calls `createContext`,
-  `useQuery`, `useSuspenseQuery`, `useInfiniteQuery`, `useMutation` or `fetch`, or holds
-  `'use server'` in a prologue or a function body. A call is matched by the member it reads, not by the
-  local spelling: `const { createContext: make } = require('react')` makes `make()` a marker, and
-  `const { format: createContext } = require('./format.cjs')` makes `createContext()` none; a
-  `fetch` bound from `globalThis`, `window` or `self` is still `fetch`, a local one is not. Private code of an ancestor route (a root or
-  group `_` folder) imported by two or more distinct child subtrees is marked `hoisted`: it is reuse
-  kept above the routes. The same call markers inside convention files (`page.tsx`, `layout.tsx`,
-  `route.ts`) are printed on an `in convention files` line of their own. A `@slot` segment and an
-  intercepting segment (`(.)`, `(..)`, `(...)`) each count as a separate route.
-- `surface consumption` sorts every name a capability's root surface exports as consumed outside
-  (by `app/**`, another capability or a root file such as `proxy.ts`), consumed only by the
-  capability itself, or unconsumed. Named and type-only imports, re-exports, `import()` read by
-  name, `typeof import('…').X` and namespace imports count, each followed through the binding that
-  holds it (a name read from a parameter of the same spelling is not a read of the namespace; a
-  namespace that is assigned, returned, exported or passed on is read as every name); `export *`
-  carries every name but `default`; test, story, mock and fixture files and files outside
-  `sourceRoot` do not. `import './x'` is a use that reads no name, like a bare `require()` or
-  `import()` statement, and an unresolvable one is unmeasured; `export { api }` of a namespace or a
-  pending `import()` lets it escape. A `server.d.ts` beside `server.js` is the same surface, its
-  type exports included (`.d.mts` goes with `.mjs`, `.d.cts` with `.cjs`); two implementation files
-  of one name, such as `server.mjs` and `server.ts`, are two surfaces. CommonJS surfaces are not measured: a `.cjs` surface, a TypeScript `export =`, or a file that assigns `exports` or
-  `module.exports` without ES module syntax (`import x = require()` is not ES module syntax), is printed as `not measured: CommonJS surface`, none of its names is
-  judged, and a default import or `require` of it changes no classification. Dot-directories are not walked, except a route segment under `appRoot` such
-  as `app/.well-known`; build output and caches are skipped by name. Names of `actions.ts` and `query-cache.ts` consumed only by their
-  own capability are not flagged, because the contract routes them inward; they are printed as a
-  `routed inward` count. Those two surfaces are the built-in `ROUTED_INWARD` names, not a contract key.
-- `test coupling` (advisory) sorts, per capability, its test files (`*.test.*` and `*.spec.*` files
-  anywhere inside it; stories, mocks, fixtures and helpers are test support, not tests, and are not
-  counted, whatever they import) into four classes. `through surfaces` requires a direct import
-  of this capability's own root surface and no private files. `without a direct import from their
-  capability` includes tests importing only helpers or foreign public surfaces. Neither category
-  proves runtime coverage. `domain` counts files under this capability's `domain/**` (with or without
-  root surfaces). Domain tests are part of the lock. `private` takes precedence for any
-  other private file, including internal files of another capability. Foreign private imports
-  include their owner in the printed path. Only the `private` class is named by path. A local-store test on a real engine lands in `private`
-  because the report cannot see the engine, so a reviewer reads each one before treating it as
-  disposable. A test file outside every capability is not counted. A high share of private
-  importers means internal refactors will rewrite tests; it is a prompt to read
-  [Testing By Capability Surface](../plugins/nextjs-clean-skills/skills/designing-architecture/references/quality/testing-by-capability.md#the-lock-and-disposable-tests),
-  not a threshold.
-
-An import the resolver cannot settle is printed on the `unmeasured` line, and a capability it could
-reach is marked `not measured`. For computed imports the report follows a fixed string prefix,
-including a local `const` at the start of a template. An opaque expression such as a function parameter or a
-call to `join()` is listed without guessing a target. Check these imports before removing
-any name reported as unconsumed.
-
-Code outside `sourceRoot` is not a consumer, because the contract lets nothing there import a source
-file: a `job.ts` whose worker entry lives outside the source root reads as unconsumed, and the fix is
-to move that entry under it.
-
-Findings exit 0; a missing contract, `moduleRoot` or `appRoot` exits 2. The report is advice, not
-an acceptance gate: review ownership and the public contract before moving anything
-([Route-Private Code](../docs/architecture-contract.md#route-private-code)).
 
 Before enabling the rules, classify every direct runtime dependency in
 `architecture-contract.json` as `purePackages` or `runtimePackages`. Run
@@ -233,6 +144,36 @@ aliases, parse raw SQL, ORM queries, views, migrations or dynamic provider abstr
 does not replace RLS, grant, migration review or integration tests. Standard dependency,
 build-output, coverage, test, and generated directories are excluded when `sourceRoot` is the
 project root.
+
+## Optional Reports
+
+Run either report from the project root when it helps a decision. Findings exit 0 and never
+block migration. A configuration error stops the report. The depth checker returns 2 for
+a missing profile, source root, module root or app root.
+
+- `node rules/check-module-cohesion.mjs` lists empty folders, possible test-only folders and
+  neighbouring `lib.ts` and `lib/`. Check what the files do before reorganizing them.
+- `node rules/check-module-depth.mjs` shows three kinds of evidence.
+
+| Section | What to check |
+| --- | --- |
+| Route-private behaviour | Inspect providers, query hooks, `fetch` and `'use server'`. Decide [who owns the rule](../docs/architecture-contract.md#route-private-code). |
+| Surface consumption | Check callers before removing an export. Actions and query keys used only by their owner appear as `routed inward`. |
+| Test coupling | Check what a test protects before moving or replacing it. Private imports alone say nothing about coverage. |
+
+The route report checks underscore folders and non-convention files under `appRoot`. It lists
+markers in files like `page.tsx` separately. `cross-route` identifies a private import across
+branches. `hoisted` means several child subtrees use a file from an ancestor. Neither proves
+the file contains product behaviour.
+
+Export counts use production imports under `sourceRoot`, including types and re-exports.
+Tests and stories do not count. A name marked `unconsumed` has no observed consumer.
+CommonJS surfaces and targets of unresolved imports are excluded from judgment where identifiable.
+Inspect `unmeasured` imports manually. A dynamic path with no fixed prefix can hide a caller.
+
+Test counts use direct imports from capability test files. `private` includes another capability’s
+internals and takes precedence over `domain`. The remaining files either import their own public
+surface or have no direct import from their capability. Support files are excluded.
 
 ## Census Scope
 

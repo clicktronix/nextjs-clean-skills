@@ -172,25 +172,15 @@ this amendment.
 
 ## Amendment 2026-12-15
 
-A review of 4.8.0 against a production adopter and the "deep modules" argument found the contract
-states placement and operation depth but leaves three properties of a deep capability unstated and
-unmeasured. The adopter showed the cost of each: about 95 600 lines of route-private code beside
-137 000 inside 23 capabilities, 319 of 1 728 surface names with no production consumer outside their
-capability (195 consumed only by it, 124 unconsumed, as the tool counts them; an earlier hand
-count by regex gave 305 of 1 664), and 793 of 918 capability test files importing private files.
+A [production review](./evidence.md#depth-of-capabilities) found that product decisions had
+accumulated in pages and many tests depended on private files. We adopted three guidelines.
 
-| Observed | Decision |
-| --- | --- |
-| State providers, mutations and data reads accumulated in route-private folders and outlived page redesigns | Route-private code owns nothing that survives a redesign of the route. Product state and data access belong to a capability. Layout and transient display state stay with the route. Reuse follows rule 18. Review-only, with an advisory report |
-| Surfaces kept names no production code outside the capability imports, which the 2026-07-28 risk list already named | An advisory report sorts each surface name as consumed outside, consumed only by the capability itself, or unconsumed; public API admission stays review-only |
-| Most capability tests pinned private files, so every internal refactor rewrote them | Interface tests, domain tests and local-store tests pin behaviour. Tests of application operations over fakes and of private adapters, helpers or sub-components are disposable, and a migration deletes one only after an interface test pins the same behaviour |
+- Keep display state and shared route layouts in the route tree. Put product decisions behind
+  the owning capability’s API.
+- Check who uses an export before changing it. Actions and query keys often serve their owner.
+- Preserve observable behaviour during refactors. Keep tests of public interfaces, domain rules
+  and local stores. Replace private tests only when their coverage is redundant.
 
-`rules/check-module-depth.mjs` produces both reports and exits 0, like
-`check-module-cohesion.mjs`. A route's private code is every `_`-prefixed folder under `appRoot`
-and every non-convention file of a route segment. The strongest marker is an import of that code
-from another route's subtree, which no lint rule sees; the stack markers (`createContext`, TanStack
-Query hooks, `'use server'` in a prologue or a function, `fetch`) are built in. An import the
-resolver cannot settle is reported as unmeasured and never turns a name unconsumed. Rejected: a
-size threshold (the contract already says size is not a boundary), a lines-per-export depth score
-(it rewards padding), a contract key for the markers (no adopter on another data layer yet). No
-comparative agent evaluation was run for this amendment.
+The optional depth report shows where to look. Counts cannot establish ownership or coverage.
+We rejected size thresholds and lines per export because neither measures what callers must know.
+No comparative agent evaluation was run for this amendment.

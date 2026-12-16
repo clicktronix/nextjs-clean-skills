@@ -33,12 +33,9 @@ reviewer returns no verdict for that axis, and you re-run it or read it yourself
 
 ## Deleting a test
 
-Delete a disposable test only after the
-[deletion gate](../../designing-architecture/references/quality/testing-by-capability.md#the-lock-and-disposable-tests).
-Keep domain and local-store tests. Cite the runs. For a provider swap, keep the consumer test unchanged.
-If `listOrders()` promises recovery after a transient failure, disable retry to make the test
-fail. For a non-idempotent write, add an unintended retry and assert a single call. Restore
-the implementation and rerun.
+Apply [refactoring without losing coverage](../../designing-architecture/references/quality/testing-by-capability.md#refactoring-without-losing-coverage).
+Cite the before and after runs and the failure you reproduced. For example, allow a declined
+payment to create an order. Check that the caller’s test catches the order, then undo the change.
 
 ## Fix rounds
 

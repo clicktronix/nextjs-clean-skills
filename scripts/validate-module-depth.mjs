@@ -229,7 +229,7 @@ try {
         [ROUTE + 'other/page.tsx']:
           "import { Card } from '@/app/(shell)/work/_components/work-card'\nexport default () => <Card />\n",
       },
-      ['app/(shell)/work', 'cross-route', '_components/work-card.tsx', 'app/(shell)/other/page.tsx'],
+      ['no route-private behaviour markers', 'app/(shell)/work', 'cross-route', '_components/work-card.tsx', 'app/(shell)/other/page.tsx'],
       ['app/(shell)/other:']
     )
     expectReport(
@@ -493,7 +493,7 @@ try {
         [ROUTE + 'work/_components/ctx.tsx']: "import { createContext } from 'react'\nexport const Ctx = createContext(null)\n",
         [ROUTE + 'work/page.tsx']: "export default () => fetch('/x')\n",
       },
-      ['app/(shell)/work: 1 private file, 2 lines', '  provider: app/(shell)/work/_components/ctx.tsx', '  in convention files: page.tsx (fetch)', '1 of 1 routes with private code carry behaviour']
+      ['app/(shell)/work: 1 private file, 2 lines', '  provider: app/(shell)/work/_components/ctx.tsx', '  in convention files: page.tsx (fetch)', 'routes with behaviour markers in private code: 1 of 1']
     )
     expectReport(
       'framework files by name are not private code',
@@ -1577,9 +1577,19 @@ try {
       [
         'app/(shell): 1 private file, 3 lines',
         '  hoisted: app/(shell)/_ui/chip.tsx imported by app/(shell)/other/page.tsx, app/(shell)/work/page.tsx',
-        '1 of 1 routes with private code carry behaviour',
+        'no route-private behaviour markers',
       ],
       ['cross-route']
+    )
+    expectReport(
+      'reuse and behaviour are independent signals on the same route',
+      {
+        [chip]: presentation,
+        [ROUTE + '_ui/load.ts']: "export const read = () => fetch('/api')\n",
+        [ROUTE + 'work/page.tsx']: "import { Card } from '../_ui/chip'\n",
+        [ROUTE + 'other/page.tsx']: "import { Card } from '../_ui/chip'\n",
+      },
+      ['  hoisted: ', '  fetch: ', 'routes with behaviour markers in private code: 1 of 1']
     )
     expectReport(
       'a group private folder read by one child subtree is not flagged',

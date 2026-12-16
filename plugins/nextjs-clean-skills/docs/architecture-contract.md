@@ -98,22 +98,20 @@ A table, CRUD screen, route, provider, dedicated role check, file count, or size
 boundary by itself. Related lookup entities should remain in their owning taxonomy or workflow
 capability until the product supplies an independent goal, policy, lifecycle, or contract.
 
-This is a review-only decision. Reviewers name the actor goal, outcome, policy, lifecycle, change
-authority, and public contract that justify keeping or splitting the concepts. Path rules enforce
-the resulting ownership boundary; they cannot discover that boundary.
+When a boundary is unclear, explain the product distinction that matters. Path checks can
+enforce a chosen boundary but cannot choose it.
 
 ### Route-Private Code
 
-Route-private code is every `_`-prefixed folder under `app/**` and every non-convention file of a
-route segment. Layout, temporary display state and framework glue stay here. Product state, providers,
-mutations, data reads and server actions that survive a redesign belong to a capability, reached
-through its surface. A hook or provider is a reason to inspect the decisions it contains. Reuse follows [rule 18](#dependency-direction):
-private code an ancestor route keeps for two or more child subtrees is reuse too (hoisted).
+Keep layout, navigation, display state and framework wiring with the route. Child routes can share
+a presentation component in their nearest common layout or its `_components` folder. For example,
+two settings pages can use the same section header.
 
-This is a review-only decision. `rules/check-module-depth.mjs` is evidence: it lists the routes whose
-private code another route imports, or holds a context provider, a TanStack Query hook, `fetch` or
-`'use server'`, and reports the same markers in convention files (`page.tsx`, `layout.tsx`) on a line
-of their own. No path rule can tell glue from behaviour, and size never decides it.
+If a rule or data operation makes sense independently of the screen, put it behind the owning
+capability’s public API, even for one caller. A selected tab belongs to the page. Who can publish
+a draft belongs to the product. Judge the decision a hook or provider makes, regardless of its size.
+
+See [dependency direction](#dependency-direction) for imports between routes.
 
 ## Optional Internal Segments
 
@@ -162,10 +160,8 @@ Import and runtime boundaries remain enforced separately.
 
 ## Public Surfaces
 
-Try deleting the public entry point. Which decisions would the consumer have to reconstruct?
-If callers already select a provider factory, sequence requests and translate provider fields,
-offer the product action they need and move those decisions behind it. Keep an explicit export
-when it already expresses the action. A forwarding wrapper saves no caller work.
+If callers choose a provider, sequence its requests or translate its fields, expose the product
+action they need. A named export is enough when it already provides that action.
 
 Other capabilities and `app/**` import runtime-specific root files, never internal directories:
 
@@ -215,10 +211,8 @@ values bound to a runtime other than the surface's own, implicit identity requir
 implementation details, the surface defines and translates to a public contract rather than
 re-exporting them.
 
-Public API admission is review-only. Reviewers name the consumers and explain why each exported
-concept or contract group belongs to the public contract. `rules/check-module-depth.mjs` sorts each
-exported name as consumed outside the capability, consumed only by the capability itself, or
-unconsumed: advice, not a gate.
+Review public exports against their callers. Check for indirect consumers before removing a name
+that has no observed imports.
 
 A one-to-one rename or re-export does not justify a new facade, operation, or wrapper. A one-to-one
 channel wrapper is valid only when it establishes real runtime behavior such as authentication,
@@ -349,8 +343,9 @@ Normative rules:
     capability's private `server/**` or `client/**`, `shared/server` and `shared/client`, and
     generated provider contracts under `generatedRoot`. A route, a view or a root surface reaches
     the store through the capability, and a root surface does not re-export a provider's type.
-18. Nothing outside `app/**` imports from it. What two routes or a capability reuse belongs to a
-    capability or an admitted shared root.
+18. Code outside `app/**` must never import from `app/**`. Routes may use their own or an
+    ancestor’s [route-private code](#route-private-code), including display state and framework
+    wiring. Keep sibling routes independent. Use the owning capability for product behaviour.
 
 Within one capability, channel roots such as `rsc.ts` and `actions.ts` may call its trusted
 `server.ts` surface or the same private composition. This is inward reuse, not a license for
@@ -577,17 +572,14 @@ carries a named maintainer and a narrow contract, and is demoted the day a capab
 natural owner. A capability's domain identity — its ids and its role vocabulary — is not
 `RequestIdentity` and is never lent to a neighbour.
 
-`RequestIdentity` is nominal. The kernel declares it with a private member, which an object
-literal cannot write and a spread drops, so neither a look-alike nor a copy of a real identity
-with another tenant is one. `shared/server` constructs it: the
-request-scope resolver from a verified session, and, where a job or privileged task needs one, a
-separately named factory that takes the reason. The type stops a look-alike written by accident, not a deliberate copy made with
-a cast or `Object.assign`, so the constructors also freeze the identity and remember the ones
-they issued, and a trusted `server.ts` checks that the identity it was handed is one of them. It
-therefore received it from a channel, and the callers of those constructors are every place trust
-enters. A test takes one from a development artifact named as such, for example
-`shared/server/request-identity.fixture.ts`, that calls the reason-taking factory; production never
-imports it, and no other minting helper is exported.
+`RequestIdentity` is nominal because it has a private member. Object literals and spreads cannot recreate it.
+In `shared/server`, resolve identity from a verified session. Jobs and privileged tasks may use
+a separate factory that requires a reason. Freeze each identity and track the instances issued.
+A trusted `server.ts` checks that it received one of them, since a cast can bypass the type.
+
+Tests use the same resolver with a test session or an existing privileged factory with a reason.
+Keep setup in a development file such as `shared/server/request-identity.fixture.ts`. Production
+must never import that file or expose a test-only way to create an identity.
 
 Demote shared code when consumers diverge or one capability becomes the natural owner. Broad
 `utils`, `services`, or migration buckets are invalid.

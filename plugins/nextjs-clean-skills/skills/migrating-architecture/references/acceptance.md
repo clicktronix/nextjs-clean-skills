@@ -23,7 +23,7 @@ order:
    boolean `ok`, `architecture` without a numeric `counts.capability` or with `ok: false` (a failed
    measurement is not a zero), `review` without a verdict.
 2. Otherwise `review.verdict: "reject"` is `reject`.
-3. Otherwise `fixLoopExit: "cap-reached"` is `revise`, reported as a budget, not as a red result.
+3. Otherwise `fixLoopExit: "cap-reached"` is `revise`, reported as an exhausted budget.
    Only `cap-reached` is read; omit the field otherwise.
 4. Otherwise red behaviour, a capability counter above zero, a counter above `census` (except
    keys listed in `vacuous`), a must-fix finding, or a `revise` verdict is `revise`.
@@ -36,16 +36,16 @@ A grown radius is a note and never flips accept; should-fix findings are listed 
 - what moved and what stayed, with the old paths removed in the same change;
 - the three verdicts and the record ids they came from;
 - every channel change (Server Action → GET, and the like) with its behaviour risk;
-- instruction files that now point at deleted paths — you list them, the team rewrites them;
+- stale instructions that need updating;
 - whether the real user path was exercised in the running app, by whom.
 
-Then the one decision of the skill's Decision Gate: accept the ownership model, revise this
+Then the pilot decision: accept the ownership model, revise this
 migration, or reject the model. The next capability waits on it.
 
 ## Widening the blocking rules
 
 On accept, add the migrated roots to the `censusScope` blocking list and take a fresh baseline
-record. The target's lint stays a gate the team can read; the census keeps counting the rest.
+record. Unmigrated roots remain warnings.
 
 ## Cost you report
 
