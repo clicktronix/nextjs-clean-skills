@@ -1183,6 +1183,21 @@ try {
       { [SERVER]: { outside: ['starred'], unconsumed: ['direct'] } }
     )
     expectReport(
+      'unresolved stars count once per statement even when two surfaces re-export the same file',
+      {
+        [ROUTE + 'stars/page.tsx']: 'export default () => null\n',
+        [WORK + 'server.ts']: "export * from './missing'\nexport * from './names'\n",
+        [WORK + 'client.ts']: "export * from './names'\n",
+        [WORK + 'names.ts']: "export * from './missing'\nexport * from './missing'\n",
+      },
+      [
+        'unmeasured: 3 imports',
+        'work-items/server.ts: ./missing',
+        'work-items/names.ts: ./missing',
+        'not measured: an unmeasured import could reach work-items',
+      ]
+    )
+    expectReport(
       'export forms name the surface',
       {
         [WORK + 'server.ts']:

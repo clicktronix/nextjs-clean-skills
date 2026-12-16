@@ -299,6 +299,12 @@ if (files.includes(VERIFY)) {
   const noRadius = await runBody(source, { args: { ...base, recordPath: recordA } })
   check(noRadius.calls.length === 1 && noRadius.calls[0] === 'review' && noRadius.result.radius === null, `${VERIFY}: without ordinaryChange only the review runs and radius is null, not guessed`)
 
+  const comparison = full.prompts.find(p => p.label === 'radius')
+  for (const term of ['forwarding wrappers', 'auth', 'error reporting']) {
+    check(noRadius.prompts[0]?.prompt.includes(term), `${VERIFY}: check ${term} even without a baseline`)
+    check(!comparison?.prompt.includes(term), `${VERIFY}: avoid reviewing ${term} twice`)
+  }
+
   for (const partial of [{ ordinaryChange: 'add a field' }, { baselineRadius: '7 files' }]) {
     const one = await runBody(source, { args: { ...base, recordPath: recordA, ...partial } })
     check(one.calls.join() === 'review' && one.result.radius === null && !one.result.noVerdict.includes('radius'),

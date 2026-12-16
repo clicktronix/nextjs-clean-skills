@@ -629,7 +629,7 @@ function importsOf(parsed) {
       const clause = node.exportClause
       const specifier = literal(node.moduleSpecifier)
       if (clause && ts.isNamedExports(clause)) pushNamed(specifier, clause, node.isTypeOnly)
-      else push(specifier, node.isTypeOnly, ALL, !clause)
+      else push(specifier, node.isTypeOnly, ALL, !clause, node)
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       const reads = exportModifier(node, ts.SyntaxKind.ExportKeyword) ? ALL : bindingReads(node.name, parsed)
@@ -707,11 +707,10 @@ function isCommonJs(file) {
 }
 
 // The names a file exports. `export * from` is expanded when its target is a project file;
-// any other target is returned as unmeasured, since its names are not known.
-function exportsOf(file, seen = new Set()) {
+// other targets have unknown names.
+function exportsOf(file, noteUnresolved, seen = new Set()) {
   const names = new Set()
-  const unmeasured = []
-  if (seen.has(file)) return { names, unmeasured }
+  if (seen.has(file)) return names
   seen.add(file)
   const parsed = parse(file)
   for (const statement of parsed.statements) {
@@ -726,12 +725,10 @@ function exportsOf(file, seen = new Set()) {
         const targets = resolveEdgeTargets(paths, file, specifier, { typeOnly: statement.isTypeOnly })
         const target = targets.length === 1 && targets[0].file ? sourceTarget(targets[0].file) : null
         if (!target) {
-          unmeasured.push({ importer: file, specifier, reach: [], prefixes: [] })
+          noteUnresolved(file, statement, specifier, [])
           continue
         }
-        const inner = exportsOf(target, seen)
-        for (const name of inner.names) if (name !== 'default') names.add(name)
-        unmeasured.push(...inner.unmeasured)
+        for (const name of exportsOf(target, noteUnresolved, seen)) if (name !== 'default') names.add(name)
       }
     } else if (exportModifier(statement, ts.SyntaxKind.ExportKeyword)) {
       if (exportModifier(statement, ts.SyntaxKind.DefaultKeyword)) names.add('default')
@@ -740,7 +737,7 @@ function exportsOf(file, seen = new Set()) {
       } else if (statement.name && ts.isIdentifier(statement.name)) names.add(statement.name.text)
     }
   }
-  return { names, unmeasured }
+  return names
 }
 
 // Names the contract routes inward: an action or a query key used only by its own capability is
@@ -913,7 +910,16 @@ function surfaceConsumptionSection() {
     return parts && parts.length > 1 ? parts[0] : null
   }
 
-  const unmeasured = []
+  // Export expansion and consumer discovery parse files separately. Count each statement
+  // once, keeping all possible destinations of mixed type and value imports.
+  const unresolved = new Map()
+  const noteUnresolved = (importer, declaration, specifier, reach) => {
+    const key = declaration ? realpath(importer) + ':' + declaration.pos : Symbol()
+    const previous = unresolved.get(key)
+    if (previous) previous.reach.push(...reach)
+    else unresolved.set(key, { importer, specifier, reach, prefixes: [] })
+  }
+
   // A surface entry is one implementation file of a capability root and the declaration files that
   // describe it; two implementation files of one name are two entries, each with its own names.
   const surfaces = new Map()
@@ -930,9 +936,7 @@ function surfaceConsumptionSection() {
       for (const [file, members] of implementationGroups(files)) {
         const entry = { file, capability: directory.name, surface, names: new Set(), outside: new Set(), own: new Set(), commonjs: members.some(isCommonJs) }
         for (const member of entry.commonjs ? [] : members) {
-          const found = exportsOf(member)
-          unmeasured.push(...found.unmeasured)
-          for (const name of found.names) entry.names.add(name)
+          for (const name of exportsOf(member, noteUnresolved)) entry.names.add(name)
           surfaces.set(realpath(member), entry)
         }
         entries.push(entry)
@@ -944,20 +948,14 @@ function surfaceConsumptionSection() {
   // such as proxy.ts. Tests, stories and files outside the source root consume nothing.
   for (const importer of listSources(sourceRoot)) {
     const from = capabilityOf(importer)
-    const unresolved = new Map()
     for (const use of importsOf(parse(importer))) {
       if (use.computed) {
-        unmeasured.push({ importer, specifier: describeComputed(use.computed), ...computedReach(use.computed.argument, importer) })
+        unresolved.set(Symbol(), { importer, specifier: describeComputed(use.computed), ...computedReach(use.computed.argument, importer) })
         continue
       }
       const { targets, reach } = locateImport(importer, use.specifier, use.typeOnly)
       if (reach.length > 0) {
-        // A mixed declaration can fail resolution for both types and values. Count it once
-        // and preserve all destinations that either edge could reach.
-        const key = use.declaration ?? use
-        const previous = unresolved.get(key)
-        if (previous) previous.reach.push(...reach)
-        else unresolved.set(key, { importer, specifier: use.specifier, reach, prefixes: [] })
+        noteUnresolved(importer, use.declaration, use.specifier, reach)
         continue
       }
       for (const target of targets) {
@@ -968,8 +966,8 @@ function surfaceConsumptionSection() {
         for (const name of use.reads === ALL ? surface.names : use.reads) if (!(use.star && name === 'default')) consumed.add(name)
       }
     }
-    unmeasured.push(...unresolved.values())
   }
+  const unmeasured = [...unresolved.values()]
 
   // A capability an unmeasured import could name is not judged: the import may be the consumer. A
   // computed specifier could name it only through a fixed prefix that leads into it or towards it.

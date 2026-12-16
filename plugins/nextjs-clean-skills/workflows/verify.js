@@ -4,7 +4,7 @@ export const meta = {
     'Review a migration from one check record. Compare change radius only when both estimates can be made. Args: { repo, capability, recordPath, diffBase, contractSource, ordinaryChange?, baselineRadius?, reviewerBudget? }.',
   whenToUse:
     'Called by the migrating-architecture skill after it moved a capability and ran the owned check (`migration.mjs record`). Never call it on a stale record: run `migration.mjs record-fresh` first.',
-  phases: [{ title: 'Verify', detail: 'review and radius, both read the owner\'s check record' }],
+  phases: [{ title: 'Verify', detail: 'review and optional comparison use the same check record' }],
 }
 
 // One record, two readers. The check command was run once by the session as its own
@@ -85,6 +85,7 @@ const tasks = [
     RECORD_BLOCK + '\n' +
     `Review the properties relevant to this diff under "What Static Rules Cannot Prove" in ${SRC}/docs/adoption-and-enforcement.md. Cite file:line and the consequence for each finding.\n\n` +
     '## Also check\n- every moved file lost its obsolete old path in this same change;\n- no compatibility bucket, re-export tunnel, or eslint-disable was introduced;\n' +
+    '- flag unnecessary forwarding wrappers and duplicated auth or error reporting;\n' +
     '- a declared channel change (Server Action → GET, etc.) has its behaviour risk named.\n\n' +
     '## Boundary and test audit\n' +
     'Treat layout and depth reports as leads only. Require a concrete ownership, dependency or behaviour problem before requesting changes.\n' +
@@ -106,8 +107,8 @@ if (compareRadius) {
     '## The ordinary follow-up change\n' + ORDINARY + '\n\n' +
     '## Before (recorded, verbatim)\n' + BASELINE_RADIUS + '\n\n' +
     '## Now\nDo NOT implement the change. Determine the touch set it would require in the migrated tree: every file that would have to be edited and how many distinct areas they span. ' +
-    'Compare with the before set; say whether the radius shrank, stayed the same, or grew, and count forwarding wrappers the migration introduced plus any auth or error-reporting logic now duplicated. ' +
-    'A radius that grew is a real result — report it. Read only.\n\nStructured output only.',
+    'Compare the files and areas with the baseline. Say whether the radius shrank, stayed the same or grew. ' +
+    'Read only.\n\nStructured output only.',
     { label: 'radius', phase: 'Verify', schema: RADIUS_SCHEMA }
   ))
 }
