@@ -98,7 +98,9 @@ report-once behavior, and cross-capability policy.
 The original acceptance pilots encode six architecture properties as ten historical mutations.
 Current portable tooling checks the seven-property floor with boundary mutations and resolver,
 cycle and runtime-marker canaries. The validators emit current counts; they are coverage counts,
-not competing architecture taxonomies. A historical Next.js 16.2.10 pilot at `0a3eeca` recorded a passing production
+not competing architecture taxonomies. The external control commits are historical references.
+Run `npm run validate:pilots` in the plugin repository to exercise the public fixtures.
+A historical Next.js 16.2.10 pilot at `0a3eeca` recorded a passing production
 build and 990 tests. Its internal request-identity resolution predates the current explicit-identity
 contract; it is not a current integration qualification. A deliberate Client Component import of
 `server.ts` failed that build through
@@ -212,18 +214,20 @@ one-model, one-framing result is targeted evidence rather than a new release gat
 
 Measured on 2026-12-15 on one production adopter of release 4.8.0, private like the products above.
 Its 23 capabilities held about 137 000 production lines; route-private code held about 95 600 more.
-793 of its 918 capability test files imported private files of their capability, and 19 crossed only
-root surfaces.
+An initial manual count found 793 test files with private imports and 19 with only surface
+imports. The report below uses resolved imports and separates domain files.
 
 `rules/check-module-depth.mjs` on the same commit reported 11 of 44 routes with private code
 carrying behaviour (providers, query hooks, `fetch`) and 20 private files an ancestor route keeps for
 two or more child subtrees; there was no cross-route import, which the adopter's own lint forbids. It
 sorted 1 728 surface names into 1 409 consumed outside, 39 consumed only by their capability, 156
 actions or query keys routed inward and 124 unconsumed, with no unmeasured import, and 918 capability
-test files into 22 through surfaces, 190 domain, 688 importing other private files and 18 importing nothing of a capability. A spread sample
-of 10 unconsumed names and 5 flagged routes, checked by hand against the source on the first run of
-the report, held no false positive. Three of the ten were imported only by tests, and one was
-published twice under two surfaces.
+test files into 22 importing their own surfaces without private files, 190 domain, 688 importing
+other private files and 18 without a direct production import from their capability. These are
+import categories. They cannot establish behaviour coverage or count tests in routes.
+A second sample of 10 unconsumed names and 5 flagged routes agreed with the source. Some
+names appeared in tests or stories. A marker identifies code to inspect and does not establish
+that the route needs to change.
 
 This motivates the route-private rule, the consumption report and interface tests as the lock. It does
 not show that moving route-private behaviour or narrowing surfaces improves the adopter; no such change

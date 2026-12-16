@@ -33,10 +33,12 @@ reviewer returns no verdict for that axis, and you re-run it or read it yourself
 
 ## Deleting a test
 
-A moved or orphaned disposable test is deleted only when it meets the
+Delete a disposable test only after the
 [deletion gate](../../designing-architecture/references/quality/testing-by-capability.md#the-lock-and-disposable-tests).
-Cite the passing runs and the mutation run from the check record. Domain and local-store tests move
-with their code and are not deleted.
+Keep domain and local-store tests. Cite the runs. For a provider swap, keep the consumer test unchanged.
+If `listOrders()` promises recovery after a transient failure, disable retry to make the test
+fail. For a non-idempotent write, add an unintended retry and assert a single call. Restore
+the implementation and rerun.
 
 ## Fix rounds
 

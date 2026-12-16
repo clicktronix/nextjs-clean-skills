@@ -33,7 +33,10 @@ try {
 }
 
 for (const name of ['sourceRoot', 'moduleRoot', 'appRoot']) {
-  if (!fs.existsSync(loaded[name])) configurationError(name + ' ' + path.relative(loaded.projectRoot, loaded[name]) + ' does not exist')
+  const label = name + ' ' + path.relative(loaded.projectRoot, loaded[name])
+  const stat = fs.statSync(loaded[name], { throwIfNoEntry: false })
+  if (!stat) configurationError(label + ' does not exist')
+  if (!stat.isDirectory()) configurationError(label + ' is not a directory')
 }
 
 // A path as the file system names it: a link spelled one way by the project root and another by a
@@ -836,8 +839,8 @@ const TEST_FILE = new RegExp('\\.(test|spec)\\.(' + SOURCE_EXTENSIONS.join('|') 
 // imports: "private" when a production file is neither a root surface nor, in its own capability,
 // under domain/** (another capability's private file is named `../capability/path`), "domain"
 // when it reaches its own domain/** files (with or without root surfaces), "through surfaces"
-// when it imports a root surface (of any capability), else it has no capability import at all. A
-// root surface of any capability and a test helper do not count against it.
+// when it imports its own root surface. Helpers and foreign public surfaces alone
+// do not establish a direct import of the capability under test.
 function testCouplingSection() {
   const publicSurfaces = new Set(paths.contract.publicSurfaces)
   const capabilities = fs
@@ -862,7 +865,7 @@ function testCouplingSection() {
           if (!inModules || inModules.length < 2) continue
           const [owner, ...parts] = inModules
           if (parts.length === 1 && publicSurfaces.has(surfaceNameOf(parts[0]))) {
-            surface = true
+            surface ||= owner === own
             continue
           }
           const development = isDevelopmentArtifactFile(parts.at(-1)) || parts.slice(0, -1).some(isDevelopmentArtifactDirectory)
@@ -876,7 +879,7 @@ function testCouplingSection() {
   const lines = []
   const totals = { tests: 0, through: 0, domain: 0, private: 0, unlinked: 0 }
   const countsOf = (through, domain, coupled, unlinked) =>
-    through + ' through surfaces, ' + domain + ' domain, ' + coupled + ' private, ' + unlinked + ' with no capability import'
+    through + ' through surfaces, ' + domain + ' domain, ' + coupled + ' private, ' + unlinked + ' without a direct import from their capability'
   for (const name of capabilities) {
     const directory = path.join(moduleRoot, name)
     const classed = tests

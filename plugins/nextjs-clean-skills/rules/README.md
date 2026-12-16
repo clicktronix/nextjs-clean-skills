@@ -127,6 +127,17 @@ For the depth report, run separately:
 node rules/check-module-depth.mjs
 ```
 
+Findings return exit code 0. A configuration error returns 2. If an older profile lacks
+`providerPackages`, `serverPackages` or `channelSurfaces`, run the installation command above
+in a disposable project. Use the template to identify missing keys. Populate them from your
+actual runtime dependencies and request channels. A project with no provider SDKs can set
+`providerPackages` to `[]`. Check the resulting contract with
+`node "$PLUGIN/rules/check-dependency-classification.mjs" "$PWD"`.
+
+Before updating, compare the generated files with your local rules. The installer replaces
+managed files, including any edits to them. For customized rules, port the changes manually
+and run your boundary tests. For unmodified rules, rerun the installer in your project.
+
 It prints three sections. Line counts are context; no count is a threshold.
 
 - `route-private behaviour` walks every `_`-prefixed folder under `appRoot` and every non-convention
@@ -160,14 +171,13 @@ It prints three sections. Line counts are context; no count is a threshold.
   `routed inward` count. Those two surfaces are the built-in `ROUTED_INWARD` names, not a contract key.
 - `test coupling` (advisory) sorts, per capability, its test files (`*.test.*` and `*.spec.*` files
   anywhere inside it; stories, mocks, fixtures and helpers are test support, not tests, and are not
-  counted, whatever they import) into four classes: `through
-  surfaces` (a root surface and nothing private), `with no capability import` (no root surface, no
-  domain file and no private file of any capability: a test of pure code, or one that imports only helpers), `domain` (files under the capability's `domain/**`, with or without
-  root surfaces; domain tests are part of the lock, not disposable candidates) and `private` (any
-  other private file: `application/`, `server/`, `client/`, `ui/`, `lib`, messages and so on; a private
-  file of another capability, or its `domain/**`, counts here too, listed as `../capability/path`, since the
-  contract lets a capability be read only through its root surfaces). Only
-  the `private` class is named by path. A local-store test on a real engine lands in `private`
+  counted, whatever they import) into four classes. `through surfaces` requires a direct import
+  of this capability's own root surface and no private files. `without a direct import from their
+  capability` includes tests importing only helpers or foreign public surfaces. Neither category
+  proves runtime coverage. `domain` counts files under this capability's `domain/**` (with or without
+  root surfaces). Domain tests are part of the lock. `private` takes precedence for any
+  other private file, including internal files of another capability. Foreign private imports
+  include their owner in the printed path. Only the `private` class is named by path. A local-store test on a real engine lands in `private`
   because the report cannot see the engine, so a reviewer reads each one before treating it as
   disposable. A test file outside every capability is not counted. A high share of private
   importers means internal refactors will rewrite tests; it is a prompt to read

@@ -55,9 +55,10 @@ Nested folders inside one capability do not increase root scatter.
 change, add its expected paths before modifying the fixture. If implementation proves either list
 wrong, record the reason in the result; do not silently redefine the metric.
 
-The layer-first replay is published on
-`fullstack-ai-template@research/layer-first-baseline-replays`. Its head and per-change SHAs are
-recorded in `results.json`; the replay branch is a research control, not a product PR.
+The external layer-first replay and App Router pilot are historical controls. `reference-template`
+labels their source in the JSON records. The SHAs require access to that separate checkout
+(`REFERENCE_REPO`). Run `npm run validate:pilots` from the repository root to exercise the bundled
+fixtures without it.
 
 ## Pilot Fixtures
 

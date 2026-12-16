@@ -46,7 +46,7 @@ Human docs are concise and normative:
 
 ## Maintenance
 
-Specs under `docs/plans/` and execution plans of `/cc-tuner:run` under `docs/task-plans/` are repository
+Specs under `docs/plans/` and execution plans under `docs/task-plans/` are repository
 records, not part of the installed contract.
 
 The complete change procedure is in

@@ -47,15 +47,15 @@ Evidence: node scripts/validate-docs.mjs && node scripts/lint-no-content-duplica
 Blocked by: 3
 Owned paths: plugins/nextjs-clean-skills/rules, plugins/nextjs-clean-skills/docs, docs/evidence.md, scripts/sync-plugin-contract.mjs, scripts/validate-docs.mjs, rules/README.md
 Deciding check: npm run validate
-Delivers: the installed plugin carries the new rule and docs, evidence records the adopter run without its name, and the sample table is on clicktronix/personal-os#1
+Delivers: the installed plugin carries the new rule and docs, evidence records the adopter run without its name, and the sample table stays private
 
 - [x] docs/task-plans/ stays out of the plugin mirror and validate-docs, as docs/plans/ does
 - [x] sync-plugin-contract.mjs --check and validate-rules-install.mjs pass
 - [x] docs/evidence.md records the adopter counts anonymously
-- [x] The 10-name and 5-route sample holds no false positive, posted on the issue
+- [x] The 10-name and 5-route sample holds no false positive, reviewed separately
 - [x] npm run validate passes
 Evidence: npm run validate → rules install ok (fresh install, resolvable links, AGENTS.md pointer, idempotent update, stale contract reported, lint and checker run) @ d57731e
-Sample: clicktronix/personal-os#1 comment 7745469298 — 10 names and 5 routes, no false positive
+Original sample — 10 names and 5 routes, no false positive
 
 ## Slice 5 — Test coupling report
 Blocked by: 4

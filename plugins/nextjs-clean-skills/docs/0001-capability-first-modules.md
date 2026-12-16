@@ -81,11 +81,11 @@ change unexpected-error reporting policy. Touched files were recorded before imp
 files, test files, architecture roots, duplicated auth/wiring/cache blocks, boundary parses, and
 public surfaces were counted after.
 
-The layer-first replay is published at `fullstack-ai-template@research/layer-first-baseline-replays`.
+The layer-first replay used an external repository. The historical commits are not bundled.
 In the provider-swap replay, swapping the source changes the public server composition and private
 adapter, but not RSC, action, or HTTP callers.
 
-A real App Router pilot at `fullstack-ai-template@research/capability-next-pilot` (`0a3eeca`)
+A historical App Router pilot in that repository (`0a3eeca`)
 complements the fixtures. Its Server Action accepts `FormData`, identity and provider effects are
 resolved inside capability composition, its `route.ts` exports `GET`, and a Next.js 16.2.10
 production build passes. A deliberate Client Component import of the server surface fails that
@@ -181,7 +181,7 @@ count by regex gave 305 of 1 664), and 793 of 918 capability test files importin
 
 | Observed | Decision |
 | --- | --- |
-| State providers, mutations and data reads accumulated in route-private folders and outlived page redesigns | Route-private code owns nothing that survives a redesign of the route. State, providers, mutations, data reads and server actions belong to a capability, and reuse follows rule 18; layout, page-only presentation and framework glue stay. Review-only, with an advisory report |
+| State providers, mutations and data reads accumulated in route-private folders and outlived page redesigns | Route-private code owns nothing that survives a redesign of the route. Product state and data access belong to a capability. Layout and transient display state stay with the route. Reuse follows rule 18. Review-only, with an advisory report |
 | Surfaces kept names no production code outside the capability imports, which the 2026-07-28 risk list already named | An advisory report sorts each surface name as consumed outside, consumed only by the capability itself, or unconsumed; public API admission stays review-only |
 | Most capability tests pinned private files, so every internal refactor rewrote them | Interface tests, domain tests and local-store tests pin behaviour. Tests of application operations over fakes and of private adapters, helpers or sub-components are disposable, and a migration deletes one only after an interface test pins the same behaviour |
 

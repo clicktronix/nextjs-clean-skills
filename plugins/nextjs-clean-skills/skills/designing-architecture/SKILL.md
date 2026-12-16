@@ -26,6 +26,11 @@ Always answer two questions:
 1. Which product capability owns the behavior?
 2. Which named consumers and runtime channels need it?
 
+When ownership is unclear, trace the next ordinary change from a named consumer. State the public
+action, what it hides, what the caller still decides and which test would fail if the promise broke.
+Predict the owners, callers, tests and signatures affected. Compare the diff with that prediction
+and explain each change outside the owner. Skip this exercise for routine edits with a clear owner.
+
 Resolve ownership in this order: existing product language and code -> one concrete lifecycle or
 authorization edge case -> coherent product goal -> capability owner. A brief's leading noun is not
 an owner. When one term names concepts with different lifecycle, authorization, or change authority,

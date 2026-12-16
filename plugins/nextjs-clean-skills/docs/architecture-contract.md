@@ -105,9 +105,9 @@ the resulting ownership boundary; they cannot discover that boundary.
 ### Route-Private Code
 
 Route-private code is every `_`-prefixed folder under `app/**` and every non-convention file of a
-route segment. It owns nothing that survives a redesign of the route. State, providers, mutations,
-data reads and server actions belong to a capability, which the routes import through its surface;
-layout, page-only presentation and framework glue stay. Reuse follows [rule 18](#dependency-direction):
+route segment. Layout, temporary display state and framework glue stay here. Product state, providers,
+mutations, data reads and server actions that survive a redesign belong to a capability, reached
+through its surface. A hook or provider is a reason to inspect the decisions it contains. Reuse follows [rule 18](#dependency-direction):
 private code an ancestor route keeps for two or more child subtrees is reuse too (hoisted).
 
 This is a review-only decision. `rules/check-module-depth.mjs` is evidence: it lists the routes whose
@@ -161,6 +161,11 @@ migration acceptance (see [module cohesion](../skills/designing-architecture/ref
 Import and runtime boundaries remain enforced separately.
 
 ## Public Surfaces
+
+Try deleting the public entry point. Which decisions would the consumer have to reconstruct?
+If callers already select a provider factory, sequence requests and translate provider fields,
+offer the product action they need and move those decisions behind it. Keep an explicit export
+when it already expresses the action. A forwarding wrapper saves no caller work.
 
 Other capabilities and `app/**` import runtime-specific root files, never internal directories:
 

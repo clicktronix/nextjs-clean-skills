@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "recordedAt": "2026-07-27",
   "source": {
-    "repository": "https://github.com/clicktronix/fullstack-ai-template",
+    "repository": "reference-template",
     "commit": "0bae9739e5d688f55ebe971658ce4b533a24daf3",
-    "verificationCommand": "git -C <fullstack-ai-template> ls-tree -r --name-only 0bae9739e5d688f55ebe971658ce4b533a24daf3"
+    "verificationCommand": "git -C \"$REFERENCE_REPO\" ls-tree -r --name-only 0bae9739e5d688f55ebe971658ce4b533a24daf3"
   },
   "wholeRepository": {
     "useCaseFiles": 4,

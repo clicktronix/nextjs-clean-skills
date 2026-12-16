@@ -1265,8 +1265,8 @@ try {
       },
       [
         '== test coupling ==',
-        'modules/catalog: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import',
-        'modules/work-items: 13 test files, 3 through surfaces, 2 domain, 8 private, 0 with no capability import',
+        'modules/catalog: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 without a direct import from their capability',
+        'modules/work-items: 13 test files, 3 through surfaces, 2 domain, 8 private, 0 without a direct import from their capability',
         '  imports private files: modules/work-items/__tests__/by-alias.test.ts (../billing/lib/secret.ts, lib/shape.ts)',
         '  imports private files: modules/work-items/__tests__/cjs.test.ts (server/helper.cjs)',
         '  imports private files: modules/work-items/__tests__/domain-private.test.ts (lib/helper.ts)',
@@ -1275,9 +1275,9 @@ try {
         '  imports private files: modules/work-items/lib/helper.test.ts (lib/helper.ts)',
         '  imports private files: modules/work-items/server/load.test.ts (server/load.ts)',
         '  imports private files: modules/work-items/tests/flow.test.ts (lib/helper.ts)',
-        'modules/billing: 2 test files, 1 through surfaces, 0 domain, 1 private, 0 with no capability import',
+        'modules/billing: 2 test files, 1 through surfaces, 0 domain, 1 private, 0 without a direct import from their capability',
         '  imports private files: modules/billing/lib/secret.test.ts (lib/secret.ts)',
-        '15 test files: 4 through surfaces, 2 domain, 9 private, 0 with no capability import',
+        '15 test files: 4 through surfaces, 2 domain, 9 private, 0 without a direct import from their capability',
       ],
       [
         'imports private files: modules/work-items/server.test.ts',
@@ -1311,17 +1311,17 @@ try {
         [ROUTE + 'w/page.tsx']: 'export default () => null\n',
       },
       [
-        'modules/work-items: 4 test files, 1 through surfaces, 0 domain, 3 private, 0 with no capability import',
+        'modules/work-items: 4 test files, 0 through surfaces, 0 domain, 3 private, 1 without a direct import from their capability',
         '  imports private files: modules/work-items/__tests__/foreign-only.test.ts (../billing/server/helper.ts)',
         '  imports private files: modules/work-items/__tests__/foreign-and-surface.test.ts (../billing/server/helper.ts)',
         '  imports private files: modules/work-items/__tests__/foreign-domain.test.ts (../billing/domain/rules.ts)',
-        'modules/billing: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import',
-        '4 test files: 1 through surfaces, 0 domain, 3 private, 0 with no capability import',
+        'modules/billing: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 without a direct import from their capability',
+        '4 test files: 0 through surfaces, 0 domain, 3 private, 1 without a direct import from their capability',
       ],
       ['imports private files: modules/work-items/__tests__/foreign-surface.test.ts']
     )
     expectReport(
-      'a test that imports nothing of a capability is not counted as going through its surfaces',
+      'only a direct import of the tested capability counts toward its surfaces',
       {
         [WORK + 'server.ts']: 'export const a = 1\n',
         'src/modules/billing/server.ts': 'export const b = 1\n',
@@ -1333,9 +1333,9 @@ try {
         [ROUTE + 'z/page.tsx']: 'export default () => null\n',
       },
       [
-        'modules/work-items: 4 test files, 2 through surfaces, 0 domain, 0 private, 2 with no capability import',
-        'modules/billing: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import',
-        '4 test files: 2 through surfaces, 0 domain, 0 private, 2 with no capability import',
+        'modules/work-items: 4 test files, 1 through surfaces, 0 domain, 0 private, 3 without a direct import from their capability',
+        'modules/billing: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 without a direct import from their capability',
+        '4 test files: 1 through surfaces, 0 domain, 0 private, 3 without a direct import from their capability',
       ]
     )
     expectReport(
@@ -1344,8 +1344,37 @@ try {
         [WORK + 'server.ts']: 'export const a = 1\n',
         [ROUTE + 'y/page.tsx']: 'export default () => null\n',
       },
-      ['modules/work-items: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 with no capability import', '0 test files: 0 through surfaces, 0 domain, 0 private, 0 with no capability import']
+      ['modules/work-items: 0 test files, 0 through surfaces, 0 domain, 0 private, 0 without a direct import from their capability', '0 test files: 0 through surfaces, 0 domain, 0 private, 0 without a direct import from their capability']
     )
+    const profile = 'rules/architecture-contract.json'
+    const current = fs.readFileSync(path.join(project, profile), 'utf8')
+    const legacy = JSON.parse(current)
+    const missingLists = ['providerPackages', 'serverPackages', 'channelSurfaces']
+    for (const key of missingLists) delete legacy[key]
+    const before = JSON.stringify(legacy)
+    write(profile, before)
+    const outdated = run()
+    errorRuns += 1
+    if (outdated.status !== 2 || !missingLists.every((key) => outdated.stderr.includes(key)) ||
+        !outdated.stderr.includes('install-rules') || fs.readFileSync(path.join(project, profile), 'utf8') !== before) {
+      errors.push('expected upgrade guidance and an unchanged older contract, received ' + outputOf(outdated))
+    }
+    write(profile, current)
+
+    for (const [key, folder] of [['appRoot', 'src/app'], ['moduleRoot', 'src/modules'], ['sourceRoot', 'src']]) {
+      const target = path.join(sandbox, folder)
+      const exists = fs.existsSync(target)
+      if (exists) fs.renameSync(target, target + '-saved')
+      write(folder, 'regular file')
+      const invalid = run(sandbox)
+      errorRuns += 1
+      if (invalid.status !== 2 || !invalid.stderr.includes(key) || !invalid.stderr.includes('not a directory')) {
+        errors.push(key + ' as a file: expected a configuration error, received ' + outputOf(invalid))
+      }
+      remove(folder)
+      if (exists) fs.renameSync(target + '-saved', target)
+    }
+
     // A walk over nothing is not a pass.
     const noApp = run()
     errorRuns += 1

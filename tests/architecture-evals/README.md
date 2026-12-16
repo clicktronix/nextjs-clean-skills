@@ -77,7 +77,7 @@ was fresh, but `HOME` was inherited, so a CLI resolved `~/.agents/skills`, `~/.c
 of the author's configuration against the author's own account. The "no skill" arm was therefore not
 a no-skill arm: an architecture skill installed in the author's home was readable in every arm. This
 affects every result set produced before this date, and it is directly visible in the event streams
-of seven run directories, which name `/Users/<author>/.agents/skills`:
+of seven run directories, which name `~/.agents/skills`:
 
 - `results/ownership-resolution-luna-adversarial`
 - `results/ownership-resolution-luna-neutral`

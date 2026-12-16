@@ -31,7 +31,7 @@ export function listFiles(dir, predicate = () => true) {
 }
 
 // Execution records, not part of the installed contract: docs/plans/ holds specs and
-// docs/task-plans/ the execution plans of /cc-tuner:run. Neither is mirrored into the plugin nor
+// docs/task-plans/ the execution plans. Neither is mirrored into the plugin nor
 // linked from docs/README.md.
 export function isUnshippedDoc(file) {
   return /^docs\/(task-)?plans\//.test(file)

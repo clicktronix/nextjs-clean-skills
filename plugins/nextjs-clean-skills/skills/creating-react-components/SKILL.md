@@ -110,7 +110,9 @@ runtime imports:   server-safe | browser-safe
 verification:      type | lint | component | e2e | visual | accessibility
 ```
 
-A focused provider whose state survives the route belongs to a capability, not to the route
+A panel's visibility and layout stay with its route. A save rule that rejects a late response,
+confirms a draft or decides when to retry survives a redesign. Give that rule to the capability
+even with one consumer. Context and query hooks alone cannot decide ownership
 ([Route-Private Code](../../docs/architecture-contract.md#route-private-code)).
 
 Defaults when the change does not force otherwise: route-private owner, Server Component, RSC

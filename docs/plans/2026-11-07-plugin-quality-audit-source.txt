@@ -14,7 +14,7 @@ Audit snapshot; the unrelated private workspace name is redacted.
 | [#49 — fix: correct Next.js 16.3 APIs and contract contradictions](https://github.com/clicktronix/nextjs-clean-skills/pull/49) | `b11689999db1333ac5bf5362779d276dc0f15e83`, Open |
 | [#50 — docs: add rules from a large application migration](https://github.com/clicktronix/nextjs-clean-skills/pull/50) | `5aaa5292ae4f05c727b41a09242fa6bed42ff399`, Open |
 | Изолированный снимок объединённого кандидата | tree `8294f8cfd38aa148ac40049c79ea8eecafb96887` |
-| Исторический реальный Next.js pilot в fullstack-ai-template | `0a3eeca514896f6efd67b8a773c0230b839cb251` |
+| Исторический реальный Next.js pilot во внешнем репозитории | `0a3eeca514896f6efd67b8a773c0230b839cb251` |
 
 Основная проверка выполнена на объединённом кандидате, чтобы не выдавать уже исправленные API и cache-проблемы за новые. Все семь замечаний ниже сохраняются и в опубликованной линии. Remote refs и состояния обоих PR повторно проверены перед отчётом.
 
@@ -148,4 +148,4 @@ node docs/audits/2026-11-07-nextjs-clean-skills/probes.mjs /absolute/path/to/nex
 
 Сначала исправлять Q1–Q4: это корректность и переносимость миграционного пути. Затем Q5 и актуальный интеграционный specimen; Q6–Q7 исправляют статус уже опубликованных доказательств без новой исследовательской кампании. Архитектурное ядро при этом можно сохранить. Ни один из перечисленных дефектов не требует новой иерархии skills, универсального runtime-wrapper или дополнительного orchestration framework.
 
-Исходники и рабочие деревья nextjs-clean-skills и fullstack-ai-template сохранены. Commit, push и merge не выполнялись. [План аудита](plans/2026-11-07-nextjs-clean-skills-quality-audit.md).
+Исторический аудит завершён без commit, push и merge.
