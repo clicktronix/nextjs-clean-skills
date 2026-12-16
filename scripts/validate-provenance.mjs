@@ -41,17 +41,41 @@ try {
   for (const example of ['/Users', '/home', 'file:///Users', 'file://localhost/home', 'C:\\Users']) {
     write('guide.md', example + '/example-user/work')
     assert.match(run(1), /home path/)
+    write('guide.md', `[Guide](<${example}/example-user/work>)`)
+    assert.match(run(1), /home path/)
   }
   write('guide.md', ['C:', 'Users', 'example-user', 'work'].join('\\'))
   assert.match(run(1), /home path/)
+  write('guide.md', '<code>' + '/home' + '/example/app</code>')
+  assert.match(run(1), /home path/)
+  write('guide.md', '/Users' + '/Иван/docs')
+  assert.match(run(1), /home path/)
+  write('guide.md', '/users/me\n/users/42\n/users/settings\n/home/feed')
+  run(0)
+
   for (const url of ['https://example' + '.internal/path', 'https://claude.ai/code/' + 'session_example']) {
     write('guide.md', url)
     assert.match(run(1), /internal link/)
   }
+  const internalHost = 'https://docs.example' + '.internal'
+  for (const url of [internalHost + './info', `See ${internalHost}.`, `(${internalHost}), please.`]) {
+    write('guide.md', url)
+    assert.match(run(1), /internal link/)
+  }
+  write('guide.md', internalHost + '.example.org/info')
+  run(0)
+
   write('guide.md', Buffer.from('\ufeff' + name, 'utf16le'))
   assert.match(run(1), /private name/)
   write('guide.md', Buffer.from('\ufeff' + name, 'utf16le').swap16())
   assert.match(run(1), /private name/)
+  const utf16 = Buffer.from(name, 'utf16le')
+  write('guide.md', utf16)
+  assert.match(run(1), /private name/)
+  write('guide.md', utf16.swap16())
+  assert.match(run(1), /private name/)
+  write('guide.md', Buffer.concat([Buffer.from([1, 0]), Buffer.from(name, 'utf16le')]))
+  run(0)
   write('guide.md', 'clean')
   const link = path.join(repo, 'reference')
   fs.symlinkSync(name, link)

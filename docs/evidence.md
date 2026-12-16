@@ -26,11 +26,10 @@ Structural measurements were anchored on 2026-07-26:
 | Service-backed product B | service-backed product without equivalent rules |
 | A reference template | reference implementation |
 
-The three codebases are private, so their names and commits are not published here. Every number in
-this document was measured on those private repositories at the anchor date and is recorded as a
-finding; a reader cannot reproduce it from this repository. What a reader can reproduce is the
-measurement itself: `scripts/measure-evidence.mjs` (source repository only) takes a commit of their own codebase, reads it,
-and rejects an empty application inventory.
+The installed documentation omits the names and revisions of the three private codebases. The
+structural counts record observations from the anchor date. In the plugin source repository,
+`scripts/measure-evidence.mjs` measures a commit from a reader's own codebase and rejects an empty
+application inventory.
 
 ### Forwarding Application Modules
 
@@ -96,9 +95,11 @@ report-once behavior, and cross-capability policy.
 The original acceptance pilots encode six architecture properties as ten historical mutations.
 Current portable tooling checks the seven-property floor with boundary mutations and resolver,
 cycle and runtime-marker canaries. The validators emit current counts; they are coverage counts,
-not competing architecture taxonomies. The external control commits are historical references.
-Run `npm run validate:pilots` in the plugin repository to exercise the public fixtures.
-A historical Next.js 16.2.10 pilot at `0a3eeca` recorded a passing production
+not competing architecture taxonomies. The plugin source repository keeps the historical control
+revisions in `tests/architecture-pilots/results.json` outside the installed payload. Replaying those
+controls requires the external checkout. Run `npm run validate:pilots` in the plugin source
+repository to exercise the public fixtures.
+A historical Next.js 16.2.10 pilot recorded a passing production
 build and 990 tests. Its internal request-identity resolution predates the current explicit-identity
 contract; it is not a current integration qualification. A deliberate Client Component import of
 `server.ts` failed that build through

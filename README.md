@@ -152,7 +152,11 @@ npm run validate
 ```
 
 The publication check scans tracked and non-ignored new text files, staged changes and symbolic
-link targets for home paths and internal links. To check private project names locally, put one literal per line in the file returned by
+link targets for home paths and known internal links. It recognizes UTF-8 and UTF-16 text, including
+UTF-16 without a byte-order mark when the NUL bytes distinguish the byte order. Home path patterns
+cover macOS `/Users`, Windows `Users` directories and Linux `/home/<account>/…`.
+
+To check private project names locally, put one literal per line in the file returned by
 `git rev-parse --git-path info/ncs-private-names`. Keep this file outside version control. Matching
 is case-insensitive. A run without a list reports `private names not checked`.
 

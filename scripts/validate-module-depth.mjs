@@ -187,6 +187,9 @@ try {
           '~short/*': ['src/modules/shorter/*'],
           '~exact/server': ['src/modules/exact/server.ts'],
           '~exact2/server': ['src/modules/exact2/server.ts'],
+          '~missing/exact': ['src/modules/exact-miss/missing.ts'],
+          '~missing/*': ['src/modules/prefix-miss/*'],
+          '~find/*/catalog': ['src/modules/*/missing.ts'],
         },
         contract: {
           sourceRoot: 'src',
@@ -393,6 +396,19 @@ try {
       ['app/(shell)/glob-e:', 'app/(shell)/glob-f:', 'app/(shell)/glob-g:']
     )
     expectReport(
+      'literal keys on globals and modules count, local methods and shadowed loaders do not',
+      {
+        [ROUTE + 'remote/_internal/data.ts']: "export const load = () => globalThis['fetch']('/x')\n",
+        [ROUTE + 'context/_internal/context.ts']: "import * as React from 'react'\nexport const ctx = React[`createContext`](null)\n",
+        [ROUTE + 'local/_internal/ui.ts']:
+          "const ui = { useQuery: () => 'Sidebar', createContext: () => 1 }\n" +
+          "export const view = () => [ui.useQuery(), ui['createContext']()]\n" +
+          "export const draw = (require) => require('lib').createContext()\n",
+      },
+      ['fetch: app/(shell)/remote/_internal/data.ts', 'provider: app/(shell)/context/_internal/context.ts'],
+      ['app/(shell)/local:', 'query-hook']
+    )
+    expectReport(
       'namespaced provider',
       { [ROUTE + 'work/_components/ctx.tsx']: "import * as React from 'react'\nexport const Ctx = React.createContext(null)\n" },
       ['provider']
@@ -533,6 +549,48 @@ try {
       [],
       { [SERVER]: { outside: ['GET', 'RelType', 'lazyRel', 'rel'], unconsumed: ['unusedRel'] } }
     )
+    {
+      const packageFile = path.join(sandbox, 'package.json')
+      const tsconfigFile = path.join(sandbox, 'tsconfig.json')
+      const originalPackage = fs.readFileSync(packageFile, 'utf8')
+      const originalConfig = fs.readFileSync(tsconfigFile, 'utf8')
+      const config = JSON.parse(originalConfig)
+      try {
+        write('package.json', JSON.stringify({
+          ...JSON.parse(originalPackage),
+          imports: {
+            '#catalog': {
+              types: './src/modules/types/server.d.mts',
+              default: './src/modules/runtime/server.mjs',
+            },
+          },
+        }))
+        write('tsconfig.json', JSON.stringify({
+          ...config,
+          compilerOptions: { ...config.compilerOptions, module: 'NodeNext', moduleResolution: 'NodeNext' },
+        }))
+        expectReport(
+          'inline type re-exports and declaration files read the type target rather than the runtime target',
+          {
+            'src/modules/types/server.d.mts':
+              'export type Inline = string\nexport interface Declared {}\nexport type Imported = number\n',
+            'src/modules/runtime/server.mjs': 'export const runtime = 1\n',
+            [ROUTE + 'types/page.ts']: "export { type Inline as SiteType } from '#catalog'\n",
+            [ROUTE + 'types/contracts.d.ts']:
+              "export { Declared } from '#catalog'\nimport { Imported } from '#catalog'\nexport type Inside = Imported\n",
+          },
+          ['unmeasured: 0 imports'],
+          [],
+          {
+            'modules/types/server.d.mts': { outside: ['Declared', 'Imported', 'Inline'] },
+            'modules/runtime/server.mjs': { unconsumed: ['runtime'] },
+          }
+        )
+      } finally {
+        write('package.json', originalPackage)
+        write('tsconfig.json', originalConfig)
+      }
+    }
     expectReport(
       'dynamic imports read by name',
       {
@@ -805,6 +863,29 @@ try {
       { [SERVER]: {}, 'modules/billing/server.ts': { unconsumed: ['billingUnused'] } }
     )
     expectReport(
+      'unresolvable compiler-only aliases keep the capabilities their exact or wildcard mappings reach unjudged',
+      {
+        'src/modules/exact-miss/server.ts': 'export const exactMaybe = 1\n',
+        'src/modules/wild-miss/server.ts': 'export const wildMaybe = 1\n',
+        'src/modules/prefix-miss/server.ts': 'export const outsideExact = 1\n',
+        [ROUTE + 'j2/page.tsx']:
+          "import { exactMaybe } from '~missing/exact'\nexport { wildMaybe } from '~find/wild-miss/catalog'\nexport default exactMaybe\n",
+      },
+      [
+        'unmeasured: 2 imports',
+        'app/(shell)/j2/page.tsx: ~missing/exact',
+        'app/(shell)/j2/page.tsx: ~find/wild-miss/catalog',
+        'not measured: an unmeasured import could reach exact-miss',
+        'not measured: an unmeasured import could reach wild-miss',
+      ],
+      ['not measured: an unmeasured import could reach prefix-miss'],
+      {
+        'modules/exact-miss/server.ts': {},
+        'modules/wild-miss/server.ts': {},
+        'modules/prefix-miss/server.ts': { unconsumed: ['outsideExact'] },
+      }
+    )
+    expectReport(
       'export * expands a resolvable target and counts a package target as unmeasured',
       {
         [WORK + 'server.ts']: "export * from './names'\nexport * from 'typescript'\nexport const direct = 1\n",
@@ -875,6 +956,31 @@ try {
       { [SERVER]: { unconsumed: ['cycleOne', 'cycleTwo'] } }
     )
 
+    expectReport(
+      'a parameter named require or module is not a CommonJS loader',
+      {
+        [WORK + 'server.ts']: 'export const collision = 1\n',
+        [ROUTE + 'loader/page.tsx']:
+          'export const a = (require) => require(' + alias + ').collision\n' +
+          'export const b = (module) => module.require(' + alias + ').collision\n',
+      },
+      [],
+      [],
+      { [SERVER]: { unconsumed: ['collision'] } }
+    )
+    expectReport(
+      'a computed import follows a fixed prefix held by a const in the same scope',
+      {
+        [WORK + 'server.ts']: 'export const maybe = 1\n',
+        'src/modules/billing/server.ts': 'export const unused = 1\n',
+        [ROUTE + 'consumer/page.tsx']:
+          "const target = '@/modules/billing/server'\n" +
+          "export function load() { const target = '@/modules/work-items/server'; return import(target) }\n",
+      },
+      ['unmeasured: 1 import', 'not measured: an unmeasured import could reach work-items'],
+      [],
+      { [SERVER]: {}, 'modules/billing/server.ts': { unconsumed: ['unused'] } }
+    )
     // A specifier that is not a string literal names no file; only a static prefix can point into moduleRoot.
     expectReport(
       'a non-literal import or require is unmeasured and reaches nothing',

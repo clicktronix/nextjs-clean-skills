@@ -4,6 +4,7 @@
 // tests import private files. Sizes are context only; no count or line total is a threshold.
 // See designing-architecture/references/placement/capability-granularity.md.
 import fs from 'node:fs'
+import { isBuiltin } from 'node:module'
 import path from 'node:path'
 
 import ts from 'typescript'
@@ -182,6 +183,13 @@ function parse(file) {
   return ts.createSourceFile(file, fs.readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
 }
 
+// A local parameter or object can use the same spelling as a CommonJS loader.
+function loadsCommonJs(callee, literal) {
+  if (!requireTarget(callee, literal)) return false
+  const binding = ts.isIdentifier(callee) ? callee : callee.expression
+  return !checkerOf(binding.getSourceFile()).getSymbolAtLocation(binding)?.valueDeclaration
+}
+
 // What a private file does: the markers that make it behaviour rather than presentation.
 function markersOf(parsed) {
   const found = new Set()
@@ -221,7 +229,7 @@ function markersOf(parsed) {
     if (ts.isCallExpression(node)) {
       const callee = ts.skipOuterExpressions(node.expression)
       const literal = (argument) => (argument && ts.isStringLiteralLike(ts.skipOuterExpressions(argument)) ? ts.skipOuterExpressions(argument).text : null)
-      return callee.kind === ts.SyntaxKind.ImportKeyword || requireTarget(callee, literal)
+      return callee.kind === ts.SyntaxKind.ImportKeyword || loadsCommonJs(callee, literal)
     }
     if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) return fromModule(node.expression, depth)
     if (!ts.isIdentifier(node) || depth > 8) return false
@@ -282,23 +290,24 @@ function markersOf(parsed) {
   }
   const calleeName = (callee) => {
     const bare = ts.skipOuterExpressions(callee)
-    if (ts.isIdentifier(bare)) return { name: boundName(bare), owner: null }
-    if (ts.isPropertyAccessExpression(bare)) {
-      const owner = ts.skipOuterExpressions(bare.expression)
-      // `fetch` is read off the global object, however it is held: a local `window` is not one.
-      const ownerName = !ts.isIdentifier(owner) ? undefined : bare.name.text === 'fetch' ? (fromGlobal(owner) ? 'globalThis' : undefined) : owner.text
-      return { name: bare.name.text, owner: ownerName }
-    }
-    return { name: null, owner: null }
+    if (ts.isIdentifier(bare)) return boundName(bare)
+    if (!ts.isPropertyAccessExpression(bare) && !ts.isElementAccessExpression(bare)) return null
+    const key = ts.isPropertyAccessExpression(bare) ? bare.name : ts.skipOuterExpressions(bare.argumentExpression)
+    if (ts.isElementAccessExpression(bare) && !ts.isStringLiteralLike(key)) return null
+    if (!MARKER_CALLEES.has(key.text)) return null
+    const owner = ts.skipOuterExpressions(bare.expression)
+    if (key.text === 'fetch') return fromGlobal(owner) ? key.text : null
+    // An imported namespace (or a global such as React) can carry a marker. A local UI object cannot.
+    return fromModule(owner) || (ts.isIdentifier(owner) && !declarationOf(owner)) ? key.text : null
   }
   prologue(parsed.statements)
   const visit = (node) => {
     if (ts.isFunctionLike(node) && node.body && ts.isBlock(node.body)) prologue(node.body.statements)
     if (ts.isCallExpression(node)) {
-      const { name, owner } = calleeName(node.expression)
+      const name = calleeName(node.expression)
       if (name === 'createContext') found.add('provider')
       else if (QUERY_HOOKS.has(name)) found.add('query-hook')
-      else if (name === 'fetch' && (owner === null || FETCH_OWNERS.has(owner))) found.add('fetch')
+      else if (name === 'fetch') found.add('fetch')
     }
     ts.forEachChild(node, visit)
   }
@@ -540,9 +549,11 @@ function importsOf(parsed) {
     return bare && ts.isStringLiteralLike(bare) ? bare.text : null
   }
   const push = (specifier, typeOnly, reads, star = false) => {
-    if (specifier !== null) uses.push({ specifier, typeOnly, reads, star })
+    if (specifier !== null) uses.push({ specifier, typeOnly: typeOnly || parsed.isDeclarationFile, reads, star })
   }
-  const isRequireTarget = (callee) => requireTarget(callee, literal)
+  const allTypeOnly = (elements) =>
+    !paths.verbatimModuleSyntax && elements.length > 0 && elements.every((element) => element.isTypeOnly)
+  const isRequireTarget = (callee) => loadsCommonJs(callee, literal)
   const visit = (node) => {
     // Every import form is a use, even one that names nothing: `import './x'` loads the module.
     if (ts.isImportDeclaration(node)) {
@@ -553,14 +564,15 @@ function importsOf(parsed) {
       if (bindings && ts.isNamespaceImport(bindings)) reads = union(reads, bindingReads(bindings.name, parsed))
       else if (bindings) {
         reads = union(reads, new Set(bindings.elements.map((element) => (element.propertyName ?? element.name).text)))
-        typeOnly ||= !clause.name && bindings.elements.length > 0 && bindings.elements.every((element) => element.isTypeOnly)
+        typeOnly ||= !clause.name && allTypeOnly(bindings.elements)
       }
       push(literal(node.moduleSpecifier), typeOnly, reads)
     }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
       const clause = node.exportClause
       const reads = clause && ts.isNamedExports(clause) ? new Set(clause.elements.map((element) => (element.propertyName ?? element.name).text)) : ALL
-      push(literal(node.moduleSpecifier), node.isTypeOnly, reads, !clause)
+      const typeOnly = node.isTypeOnly || (clause && ts.isNamedExports(clause) && allTypeOnly(clause.elements))
+      push(literal(node.moduleSpecifier), typeOnly, reads, !clause)
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       push(literal(node.moduleReference.expression), node.isTypeOnly, bindingReads(node.name, parsed))
@@ -660,7 +672,18 @@ const ROUTED_INWARD = new Set(['actions', 'query-cache'])
 // Nothing when nothing is fixed or the prefix names a package, which no capability can be.
 function staticPrefixes(argument, importer) {
   let node = ts.skipOuterExpressions(argument)
-  while (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) node = ts.skipOuterExpressions(node.left)
+  const seen = new Set()
+  while (!seen.has(node)) {
+    seen.add(node)
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      node = ts.skipOuterExpressions(node.left)
+      continue
+    }
+    if (!ts.isIdentifier(node)) break
+    const binding = checkerOf(node.getSourceFile()).getSymbolAtLocation(node)?.valueDeclaration
+    if (!binding || !ts.isVariableDeclaration(binding) || !binding.initializer || !(binding.parent.flags & ts.NodeFlags.Const)) break
+    node = ts.skipOuterExpressions(binding.initializer)
+  }
   const prefix = ts.isStringLiteralLike(node) ? node.text : ts.isTemplateExpression(node) ? node.head.text : ''
   if (prefix === '') return []
   const place = (base, text, directory = text.endsWith('/')) => realpath(path.resolve(base, text) + (directory ? path.sep : ''))
@@ -691,6 +714,32 @@ function staticPrefixes(argument, importer) {
   }
   if (baseUrl) places.push(place(baseUrl, prefix))
   return places
+}
+
+// A bare spelling the resolver could not settle still has known destinations when tsconfig maps
+// it. TypeScript uses the exact mapping first, otherwise the matching pattern with the longest prefix.
+function unresolvedCompilerTargets({ package: specifier, aliases, names }) {
+  if (!specifier || aliases || names.size !== 1 || isBuiltin(specifier)) return []
+  const { baseUrl, pathsBasePath, paths: mappings = {} } = paths.compilerOptions
+  const base = baseUrl ?? pathsBasePath ?? paths.projectRoot
+  let destinations = Object.hasOwn(mappings, specifier) ? mappings[specifier] : undefined
+  let captured = null
+  if (!destinations) {
+    let longest = -1
+    for (const [pattern, targets] of Object.entries(mappings)) {
+      const star = pattern.indexOf('*')
+      if (star <= longest || pattern.indexOf('*', star + 1) !== -1) continue
+      const prefix = pattern.slice(0, star)
+      const suffix = pattern.slice(star + 1)
+      if (specifier.length < prefix.length + suffix.length || !specifier.startsWith(prefix) || !specifier.endsWith(suffix)) continue
+      longest = star
+      destinations = targets
+      captured = specifier.slice(prefix.length, specifier.length - suffix.length)
+    }
+  }
+  return (destinations ?? []).map((target) =>
+    realpath(path.resolve(base, captured === null ? target : target.replace('*', () => captured)))
+  )
 }
 
 // Declarations describe the implementation they sit beside: `.d.ts` the JavaScript and TypeScript
@@ -764,7 +813,7 @@ function surfaceConsumptionSection() {
           const target = sourceTarget(resolved.file)
           if (target) targets.push(target)
           else reach.push(realpath(resolved.file))
-        }
+        } else reach.push(...unresolvedCompilerTargets(resolved))
       }
       if (reach.length > 0) {
         unmeasured.push({ importer, specifier: use.specifier, reach, prefixes: [] })

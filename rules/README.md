@@ -129,12 +129,13 @@ Findings return exit code 0. A configuration error returns 2. If an older profil
 `providerPackages`, `serverPackages` or `channelSurfaces`, run the installation command above
 in a disposable project. Use the template to identify missing keys. Populate them from your
 actual runtime dependencies and request channels. A project with no provider SDKs can set
-`providerPackages` to `[]`. Check the resulting contract with
-`node "$PLUGIN/rules/check-dependency-classification.mjs" "$PWD"`.
+`providerPackages` to `[]`.
 
 Before updating, compare the generated files with your local rules. The installer replaces
 managed files, including any edits to them. For customized rules, port the changes manually
 and run your boundary tests. For unmodified rules, rerun the installer in your project.
+Then run `node rules/check-dependency-classification.mjs` from the project root so the installed
+checker can load the project's TypeScript dependency.
 
 It prints three sections. Line counts are context; no count is a threshold.
 
@@ -183,7 +184,10 @@ It prints three sections. Line counts are context; no count is a threshold.
   not a threshold.
 
 An import the resolver cannot settle is printed on the `unmeasured` line, and a capability it could
-reach is marked `not measured` instead of judged: such an import never makes a name unconsumed.
+reach is marked `not measured`. For computed imports the report follows a fixed string prefix,
+including one held by a local `const`. An opaque expression such as a function parameter or a
+call to `join()` is listed without guessing a target. Check these imports before removing
+any name reported as unconsumed.
 
 Code outside `sourceRoot` is not a consumer, because the contract lets nothing there import a source
 file: a `job.ts` whose worker entry lives outside the source root reads as unconsumed, and the fix is

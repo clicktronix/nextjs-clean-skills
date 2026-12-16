@@ -81,12 +81,12 @@ change unexpected-error reporting policy. Touched files were recorded before imp
 files, test files, architecture roots, duplicated auth/wiring/cache blocks, boundary parses, and
 public surfaces were counted after.
 
-The layer-first replay used an external repository. The historical commits are not bundled.
+The layer-first replay used an external repository.
 In the provider-swap replay, swapping the source changes the public server composition and private
 adapter, but not RSC, action, or HTTP callers.
 
-A historical App Router pilot in that repository (`0a3eeca`)
-complements the fixtures. Its Server Action accepts `FormData`, identity and provider effects are
+A historical App Router pilot in that repository complements the fixtures. Its Server Action
+accepts `FormData`, identity and provider effects are
 resolved inside capability composition, its `route.ts` exports `GET`, and a Next.js 16.2.10
 production build passes. A deliberate Client Component import of the server surface fails that
 build through `server-only`.

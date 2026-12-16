@@ -11,20 +11,39 @@ const local = path.resolve(root, git('rev-parse', '--git-path', 'info/ncs-privat
 const names = fs.existsSync(local)
   ? fs.readFileSync(local, 'utf8').toLowerCase().split('\n').map((line) => line.trim()).filter(Boolean)
   : []
-const home = /(?:^|file:\/\/(?:localhost)?|[\s"'`(=:])(?:\/(?:Users|home)\/|[a-z]:[\\/]+Users[\\/]+)[\w.-]+/i
-const internal = /https?:\/\/(?:[\w.-]+\.(?:internal|corp|local)(?![\w.-])|claude\.ai\/code\/session_)/i
+const unixHome = /(?:^|file:\/\/(?:localhost)?|[\s"'`(<>=:])\/(?:Users\/[\p{L}\p{M}\p{N}_.-]+|home\/[\p{L}\p{M}\p{N}_.-]+\/)/u
+const windowsHome = /(?:^|file:\/\/(?:\/|localhost\/)?|[\s"'`(<>=:])[a-z]:[\\/]+users[\\/]+[\p{L}\p{M}\p{N}_.-]+/iu
+const internal = /https?:\/\/(?:[\w.-]+\.(?:internal|corp|local)\.*(?![\w.-])|claude\.ai\/code\/session_)/i
 
 function violation(text) {
   const lower = text.toLowerCase()
   if (names.some((name) => lower.includes(name))) return 'private name'
-  if (home.test(text)) return 'home path'
+  if (unixHome.test(text) || windowsHome.test(text)) return 'home path'
   if (internal.test(text)) return 'internal link'
+}
+
+function decodeUnmarkedUtf16(bytes) {
+  if (bytes.length % 2 !== 0) return null
+  let evenNulls = 0
+  let oddNulls = 0
+  for (let index = 0; index < bytes.length; index += 2) {
+    if (bytes[index] === 0) evenNulls++
+    if (bytes[index + 1] === 0) oddNulls++
+  }
+  if (evenNulls === oddNulls) return null
+  const encoding = evenNulls > oddNulls ? 'utf-16be' : 'utf-16le'
+  try {
+    const text = new TextDecoder(encoding, { fatal: true }).decode(bytes)
+    return /[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/u.test(text) ? null : text
+  } catch {
+    return null
+  }
 }
 
 function decode(bytes) {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString('utf16le')
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return new TextDecoder('utf-16be').decode(bytes)
-  return bytes.includes(0) ? null : bytes.toString('utf8')
+  return bytes.includes(0) ? decodeUnmarkedUtf16(bytes) : bytes.toString('utf8')
 }
 
 function inspect(file, bytes) {
