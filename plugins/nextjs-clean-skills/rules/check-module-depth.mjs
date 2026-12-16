@@ -447,13 +447,16 @@ const outermost = (node) => {
 // The names an object binding pattern reads; a rest element or a computed key reads any, unless the
 // key is a string literal: `{ ['used']: x }` reads `used`, as `ns['used']` does.
 function patternReads(pattern) {
-  if (!ts.isObjectBindingPattern(pattern)) return ALL
+  // An assignment has an object literal on the left, a declaration has a binding pattern.
+  const elements = ts.isObjectBindingPattern(pattern) ? pattern.elements : ts.isObjectLiteralExpression(pattern) ? pattern.properties : null
+  if (!elements) return ALL
   const names = new Set()
-  for (const element of pattern.elements) {
+  for (const element of elements) {
+    if (ts.isSpreadAssignment(element) || element.dotDotDotToken) return ALL
     const key = element.propertyName ?? element.name
     const computed = ts.isComputedPropertyName(key)
     const spelled = computed ? ts.skipOuterExpressions(key.expression) : key
-    if (element.dotDotDotToken || !(computed ? ts.isStringLiteralLike(spelled) : ts.isIdentifier(spelled) || ts.isStringLiteralLike(spelled))) return ALL
+    if (!(computed ? ts.isStringLiteralLike(spelled) : ts.isIdentifier(spelled) || ts.isStringLiteralLike(spelled))) return ALL
     names.add(spelled.text)
   }
   return names
@@ -502,6 +505,16 @@ function indexedTypeReads(type) {
   return collect(parent.indexType) ? names : ALL
 }
 
+function discardsResult(expression) {
+  const node = outermost(expression)
+  const parent = node.parent
+  if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.CommaToken) {
+    return parent.left === node || discardsResult(parent)
+  }
+  if (ts.isForStatement(parent)) return parent.initializer === node || parent.incrementor === node
+  return ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)
+}
+
 // What a value that stands for a loaded module is read for: the names, or ALL once it escapes
 // (passed on, spread, returned, stored, assigned, exported). `promise` marks the bare result of
 // `import()`, which is read through `await`, `.then()` or a local it is bound to.
@@ -511,10 +524,11 @@ function valueReads(start, promise = false) {
   // A statement, or `void`, drops the value: the module was loaded for its effects and no name is read.
   if (ts.isExpressionStatement(parent) || ts.isVoidExpression(parent)) return new Set()
   if (ts.isAwaitExpression(parent) && promise) return valueReads(parent)
-  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
-    if (!promise) return new Set([parent.name.text])
+  if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === node) {
+    const name = memberName(parent)
+    if (!promise) return name === null ? ALL : new Set([name])
     const call = outermost(parent).parent
-    if (parent.name.text !== 'then' || !ts.isCallExpression(call) || ts.skipOuterExpressions(call.expression) !== parent) return ALL
+    if (name !== 'then' || !ts.isCallExpression(call) || ts.skipOuterExpressions(call.expression) !== parent) return ALL
     const callback = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0])
     if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return ALL
     const [parameter] = callback.parameters
@@ -526,9 +540,8 @@ function valueReads(start, promise = false) {
     return bindingReads(parent.name, node.getSourceFile(), promise)
   }
   if (promise) return ALL
-  if (ts.isElementAccessExpression(parent) && parent.expression === node) {
-    const key = ts.skipOuterExpressions(parent.argumentExpression)
-    return ts.isStringLiteralLike(key) ? new Set([key.text]) : ALL
+  if (ts.isBinaryExpression(parent) && parent.right === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken && discardsResult(parent)) {
+    return patternReads(ts.skipOuterExpressions(parent.left))
   }
   if (ts.isTypeQueryNode(parent) && parent.exprName === node) return indexedTypeReads(parent)
   if (ts.isQualifiedName(parent) && parent.left === node) return new Set([parent.right.text])

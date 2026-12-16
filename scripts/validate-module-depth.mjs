@@ -726,6 +726,44 @@ try {
       { [SERVER]: { outside: ['NsType', 'nsA', 'nsB', 'nsC'], unconsumed: ['unusedNs'] } }
     )
     expectReport(
+      'discarded destructuring assignments select only the named exports',
+      {
+        [WORK + 'server.ts']: 'export const used = 1, other = 2, third = 3, unused = 4\n',
+        [ROUTE + 'viewer/page.ts']:
+          "import * as api from '@/modules/work-items/server'\n" +
+          "let current, other\n({ used: current } = api)\n" +
+          "export async function load() { ({ other } = await import('@/modules/work-items/server')); void ({ ['third']: current } = api) }\n",
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['used', 'other', 'third'], unconsumed: ['unused'] } }
+    )
+    expectReport(
+      'escaping destructuring and rest still consume the whole namespace',
+      {
+        [WORK + 'server.ts']: 'export const used = 1, escaped = 2\n',
+        [WORK + 'client.ts']: 'export const used = 1, rest = 2\n',
+        [ROUTE + 'viewer/page.ts']:
+          "import * as api from '@/modules/work-items/server'\nimport * as client from '@/modules/work-items/client'\n" +
+          "let current, rest\nexport const copy = ({used: current} = api)\n;({used: current, ...rest} = client)\n",
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['used', 'escaped'] }, 'modules/work-items/client.ts': { outside: ['used', 'rest'] } }
+    )
+    expectReport(
+      'literal then calls follow both the callback parameter and its destructured keys',
+      {
+        [WORK + 'server.ts']: 'export const used = 1, extra = 2, unused = 3\n',
+        [ROUTE + 'viewer/page.ts']:
+          "export const a = import('@/modules/work-items/server')['then'](m => m.used)\n" +
+          "export const b = import('@/modules/work-items/server')[`then`](({ extra }) => extra)\n",
+      },
+      [],
+      [],
+      { [SERVER]: { outside: ['used', 'extra'], unconsumed: ['unused'] } }
+    )
+    expectReport(
       'a literal computed property name in a destructuring pattern reads just that name, a variable one reads every name',
       {
         [WORK + 'server.ts']: 'export const used = 1\nexport const unused = 1\nexport default 3\n',
