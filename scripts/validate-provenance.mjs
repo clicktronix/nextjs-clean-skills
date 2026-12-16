@@ -43,6 +43,10 @@ try {
     assert.match(run(1), /home path/)
     write('guide.md', `[Guide](<${example}/example-user/work>)`)
     assert.match(run(1), /home path/)
+    write('guide.md', `[${example}/example-user/app.tsx:12:3]`)
+    assert.match(run(1), /home path/)
+    write('guide.md', `|${example}/example-user/app|`)
+    assert.match(run(1), /home path/)
   }
   write('guide.md', ['C:', 'Users', 'example-user', 'work'].join('\\'))
   assert.match(run(1), /home path/)

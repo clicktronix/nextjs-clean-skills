@@ -187,7 +187,7 @@ It prints three sections. Line counts are context; no count is a threshold.
 
 An import the resolver cannot settle is printed on the `unmeasured` line, and a capability it could
 reach is marked `not measured`. For computed imports the report follows a fixed string prefix,
-including one held by a local `const`. An opaque expression such as a function parameter or a
+including a local `const` at the start of a template. An opaque expression such as a function parameter or a
 call to `join()` is listed without guessing a target. Check these imports before removing
 any name reported as unconsumed.
 

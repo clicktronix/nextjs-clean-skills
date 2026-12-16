@@ -184,10 +184,12 @@ function parse(file) {
 }
 
 // A local parameter or object can use the same spelling as a CommonJS loader.
-function loadsCommonJs(callee, literal) {
+function loadsCommonJs(expression, literal) {
+  const callee = ts.skipOuterExpressions(expression)
   if (!requireTarget(callee, literal)) return false
   const binding = ts.isIdentifier(callee) ? callee : callee.expression
-  return !checkerOf(binding.getSourceFile()).getSymbolAtLocation(binding)?.valueDeclaration
+  const symbol = checkerOf(binding.getSourceFile()).getSymbolAtLocation(binding)
+  return !symbol?.valueDeclaration && !(symbol?.flags & ts.SymbolFlags.Alias)
 }
 
 // What a private file does: the markers that make it behaviour rather than presentation.
@@ -209,7 +211,7 @@ function markersOf(parsed) {
     else if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) renameable.add(node.name.text)
     else if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       const access = ts.skipOuterExpressions(node.initializer)
-      if (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) renameable.add(node.name.text)
+      if (ts.isIdentifier(access) || ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) renameable.add(node.name.text)
     }
     ts.forEachChild(node, collect)
   }
@@ -248,7 +250,7 @@ function markersOf(parsed) {
     if (!declaration) return FETCH_OWNERS.has(node.text)
     return ts.isVariableDeclaration(declaration) && Boolean(declaration.initializer) && fromGlobal(declaration.initializer, depth + 1)
   }
-  const boundName = (identifier) => {
+  const boundName = (identifier, seen = new Set()) => {
     if (!MARKER_CALLEES.has(identifier.text) && !renameable.has(identifier.text)) return identifier.text
     const declaration = declarationOf(identifier)
     if (!declaration) return identifier.text
@@ -266,6 +268,11 @@ function markersOf(parsed) {
       while (ts.isBindingElement(owner)) owner = owner.parent.parent
     } else if (ts.isVariableDeclaration(declaration) && declaration.initializer) {
       const access = ts.skipOuterExpressions(declaration.initializer)
+      if (ts.isIdentifier(access)) {
+        if (seen.has(declaration)) return null
+        seen.add(declaration)
+        return boundName(access, seen)
+      }
       if (ts.isPropertyAccessExpression(access)) [member, source] = [access.name.text, access.expression]
       else if (ts.isElementAccessExpression(access) && ts.isStringLiteralLike(ts.skipOuterExpressions(access.argumentExpression))) {
         ;[member, source] = [ts.skipOuterExpressions(access.argumentExpression).text, access.expression]
@@ -362,7 +369,7 @@ function routePrivateSection() {
   for (const importer of sources) {
     const from = routeOf(importer).parts
     const parsed = parse(importer)
-    for (const edge of moduleEdges(parsed, { ...paths, importer })) {
+    for (const edge of moduleEdges(parsed, { ...paths, importer }, loadsCommonJs)) {
       for (const resolved of resolveEdgeTargets(paths, importer, edge.specifier, edge)) {
         for (const candidate of resolved.ambiguous ?? (resolved.file ? [resolved.file] : [])) {
           const target = sourceTarget(candidate)
@@ -548,34 +555,42 @@ function importsOf(parsed) {
     const bare = node && ts.skipOuterExpressions(node)
     return bare && ts.isStringLiteralLike(bare) ? bare.text : null
   }
-  const push = (specifier, typeOnly, reads, star = false) => {
-    if (specifier !== null) uses.push({ specifier, typeOnly: typeOnly || parsed.isDeclarationFile, reads, star })
+  const push = (specifier, typeOnly, reads, star = false, declaration) => {
+    if (specifier !== null) uses.push({ specifier, typeOnly: typeOnly || parsed.isDeclarationFile, reads, star, declaration })
   }
-  const allTypeOnly = (elements) =>
-    !paths.verbatimModuleSyntax && elements.length > 0 && elements.every((element) => element.isTypeOnly)
-  const isRequireTarget = (callee) => loadsCommonJs(callee, literal)
+  const pushNamed = (specifier, clause, declarationTypeOnly, hasDefault = false) => {
+    const typeOnly = declarationTypeOnly || parsed.isDeclarationFile
+    const types = new Set()
+    const values = new Set()
+    if (hasDefault) (typeOnly ? types : values).add('default')
+    for (const element of clause.elements) {
+      (typeOnly || element.isTypeOnly ? types : values).add((element.propertyName ?? element.name).text)
+    }
+    if (typeOnly || types.size > 0) push(specifier, true, types, false, clause)
+    if (!typeOnly && (values.size > 0 || types.size === 0 || paths.verbatimModuleSyntax)) push(specifier, false, values, false, clause)
+  }
   const visit = (node) => {
     // Every import form is a use, even one that names nothing: `import './x'` loads the module.
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause
       const bindings = clause?.namedBindings
-      let reads = new Set(clause?.name ? ['default'] : [])
-      let typeOnly = Boolean(clause?.isTypeOnly)
-      if (bindings && ts.isNamespaceImport(bindings)) reads = union(reads, bindingReads(bindings.name, parsed))
-      else if (bindings) {
-        reads = union(reads, new Set(bindings.elements.map((element) => (element.propertyName ?? element.name).text)))
-        typeOnly ||= !clause.name && allTypeOnly(bindings.elements)
+      const specifier = literal(node.moduleSpecifier)
+      if (bindings && ts.isNamedImports(bindings)) pushNamed(specifier, bindings, clause.isTypeOnly, Boolean(clause.name))
+      else {
+        const direct = new Set(clause?.name ? ['default'] : [])
+        const reads = bindings ? union(direct, bindingReads(bindings.name, parsed)) : direct
+        push(specifier, Boolean(clause?.isTypeOnly), reads)
       }
-      push(literal(node.moduleSpecifier), typeOnly, reads)
     }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
       const clause = node.exportClause
-      const reads = clause && ts.isNamedExports(clause) ? new Set(clause.elements.map((element) => (element.propertyName ?? element.name).text)) : ALL
-      const typeOnly = node.isTypeOnly || (clause && ts.isNamedExports(clause) && allTypeOnly(clause.elements))
-      push(literal(node.moduleSpecifier), typeOnly, reads, !clause)
+      const specifier = literal(node.moduleSpecifier)
+      if (clause && ts.isNamedExports(clause)) pushNamed(specifier, clause, node.isTypeOnly)
+      else push(specifier, node.isTypeOnly, ALL, !clause)
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
-      push(literal(node.moduleReference.expression), node.isTypeOnly, bindingReads(node.name, parsed))
+      const reads = exportModifier(node, ts.SyntaxKind.ExportKeyword) ? ALL : bindingReads(node.name, parsed)
+      push(literal(node.moduleReference.expression), node.isTypeOnly, reads)
     }
     if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
       let leftmost = node.qualifier
@@ -585,7 +600,7 @@ function importsOf(parsed) {
     if (ts.isCallExpression(node) && node.arguments.length >= 1) {
       const callee = ts.skipOuterExpressions(node.expression)
       const loadsImport = callee.kind === ts.SyntaxKind.ImportKeyword
-      if (loadsImport || (isRequireTarget(callee) && node.arguments.length === 1)) {
+      if (loadsImport || (loadsCommonJs(callee, literal) && node.arguments.length === 1)) {
         const specifier = literal(node.arguments[0])
         if (specifier === null) uses.push({ computed: { call: loadsImport ? 'import' : 'require', argument: node.arguments[0] } })
         else push(specifier, false, loadsImport ? valueReads(node, true) : valueReads(node))
@@ -664,6 +679,38 @@ function exportsOf(file, seen = new Set()) {
 // the intended shape, not a finding.
 const ROUTED_INWARD = new Set(['actions', 'query-cache'])
 
+// Read until the first dynamic part. A bounded walk stops cyclic or exponentially repeated
+// bindings without evaluating arbitrary application code.
+function fixedPrefix(argument) {
+  let prefix = ''
+  let budget = 128
+  const append = (expression) => {
+    if (--budget < 0) return false
+    const node = ts.skipOuterExpressions(expression)
+    if (ts.isStringLiteralLike(node)) {
+      prefix += node.text
+      return true
+    }
+    if (ts.isTemplateExpression(node)) {
+      prefix += node.head.text
+      for (const { expression, literal } of node.templateSpans) {
+        if (!append(expression)) return false
+        prefix += literal.text
+      }
+      return true
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      return append(node.left) && append(node.right)
+    }
+    if (!ts.isIdentifier(node)) return false
+    const binding = checkerOf(node.getSourceFile()).getSymbolAtLocation(node)?.valueDeclaration
+    if (!binding || !ts.isVariableDeclaration(binding) || !binding.initializer || !(binding.parent.flags & ts.NodeFlags.Const)) return false
+    return append(binding.initializer)
+  }
+  append(argument)
+  return prefix
+}
+
 // What a computed `import()` or `require()` argument says before it varies: the text up to the
 // first part that is not a string literal, placed the way a specifier of that spelling is placed:
 // relative to the importer, absolute, through a contract alias, through a `paths` mapping of the
@@ -671,20 +718,7 @@ const ROUTED_INWARD = new Set(['actions', 'query-cache'])
 // prefix shorter than a mapping's fixed part could still grow into it, and leads to its target.
 // Nothing when nothing is fixed or the prefix names a package, which no capability can be.
 function staticPrefixes(argument, importer) {
-  let node = ts.skipOuterExpressions(argument)
-  const seen = new Set()
-  while (!seen.has(node)) {
-    seen.add(node)
-    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-      node = ts.skipOuterExpressions(node.left)
-      continue
-    }
-    if (!ts.isIdentifier(node)) break
-    const binding = checkerOf(node.getSourceFile()).getSymbolAtLocation(node)?.valueDeclaration
-    if (!binding || !ts.isVariableDeclaration(binding) || !binding.initializer || !(binding.parent.flags & ts.NodeFlags.Const)) break
-    node = ts.skipOuterExpressions(binding.initializer)
-  }
-  const prefix = ts.isStringLiteralLike(node) ? node.text : ts.isTemplateExpression(node) ? node.head.text : ''
+  const prefix = fixedPrefix(argument)
   if (prefix === '') return []
   const place = (base, text, directory = text.endsWith('/')) => realpath(path.resolve(base, text) + (directory ? path.sep : ''))
   if (prefix.startsWith('.')) return [place(path.dirname(importer), prefix, prefix.endsWith('/'))]
@@ -716,10 +750,10 @@ function staticPrefixes(argument, importer) {
   return places
 }
 
-// A bare spelling the resolver could not settle still has known destinations when tsconfig maps
-// it. TypeScript uses the exact mapping first, otherwise the matching pattern with the longest prefix.
-function unresolvedCompilerTargets({ package: specifier, aliases, names }) {
-  if (!specifier || aliases || names.size !== 1 || isBuiltin(specifier)) return []
+// A bare spelling the resolver could not settle can still reach the paths and baseUrl destinations.
+// TypeScript uses the exact mapping first, otherwise the matching pattern with the longest prefix.
+function unresolvedCompilerTargets(specifier) {
+  if (specifier.startsWith('.') || path.isAbsolute(specifier) || isBuiltin(specifier)) return []
   const { baseUrl, pathsBasePath, paths: mappings = {} } = paths.compilerOptions
   const base = baseUrl ?? pathsBasePath ?? paths.projectRoot
   let destinations = Object.hasOwn(mappings, specifier) ? mappings[specifier] : undefined
@@ -737,9 +771,14 @@ function unresolvedCompilerTargets({ package: specifier, aliases, names }) {
       captured = specifier.slice(prefix.length, specifier.length - suffix.length)
     }
   }
-  return (destinations ?? []).map((target) =>
+  const candidates = (destinations ?? []).map((target) =>
     realpath(path.resolve(base, captured === null ? target : target.replace('*', () => captured)))
   )
+  if (baseUrl) {
+    const candidate = realpath(path.resolve(baseUrl, specifier))
+    if (relativeParts(sourceRoot, candidate) !== null) candidates.push(candidate)
+  }
+  return candidates
 }
 
 // Declarations describe the implementation they sit beside: `.d.ts` the JavaScript and TypeScript
@@ -800,6 +839,7 @@ function surfaceConsumptionSection() {
   // such as proxy.ts. Tests, stories and files outside the source root consume nothing.
   for (const importer of listSources(sourceRoot)) {
     const from = capabilityOf(importer)
+    const unresolved = new Map()
     for (const use of importsOf(parse(importer))) {
       if (use.computed) {
         unmeasured.push({ importer, specifier: describeComputed(use.computed), reach: [], prefixes: staticPrefixes(use.computed.argument, importer) })
@@ -812,11 +852,18 @@ function surfaceConsumptionSection() {
         else if (resolved.file) {
           const target = sourceTarget(resolved.file)
           if (target) targets.push(target)
-          else reach.push(realpath(resolved.file))
-        } else reach.push(...unresolvedCompilerTargets(resolved))
+          else reach.push(realpath(resolved.file), ...unresolvedCompilerTargets(use.specifier))
+        } else if (!resolved.aliases && resolved.names.size === 1) {
+          reach.push(...unresolvedCompilerTargets(use.specifier))
+        }
       }
       if (reach.length > 0) {
-        unmeasured.push({ importer, specifier: use.specifier, reach, prefixes: [] })
+        // A mixed declaration can fail resolution for both types and values. Count it once
+        // and preserve all destinations that either edge could reach.
+        const key = use.declaration ?? use
+        const previous = unresolved.get(key)
+        if (previous) previous.reach.push(...reach)
+        else unresolved.set(key, { importer, specifier: use.specifier, reach, prefixes: [] })
         continue
       }
       for (const target of targets) {
@@ -827,6 +874,7 @@ function surfaceConsumptionSection() {
         for (const name of use.reads === ALL ? surface.names : use.reads) if (!(use.star && name === 'default')) consumed.add(name)
       }
     }
+    unmeasured.push(...unresolved.values())
   }
 
   // A capability an unmeasured import could name is not judged: the import may be the consumer. A
@@ -906,7 +954,7 @@ function testCouplingSection() {
   const importedFilesOf = (test, own) => {
     const found = new Set()
     let surface = false
-    for (const edge of moduleEdges(parse(test), { ...paths, importer: test })) {
+    for (const edge of moduleEdges(parse(test), { ...paths, importer: test }, loadsCommonJs)) {
       for (const resolved of resolveEdgeTargets(paths, test, edge.specifier, edge)) {
         for (const candidate of resolved.ambiguous ?? (resolved.file ? [resolved.file] : [])) {
           const target = sourceTarget(candidate)

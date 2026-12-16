@@ -11,8 +11,8 @@ const local = path.resolve(root, git('rev-parse', '--git-path', 'info/ncs-privat
 const names = fs.existsSync(local)
   ? fs.readFileSync(local, 'utf8').toLowerCase().split('\n').map((line) => line.trim()).filter(Boolean)
   : []
-const unixHome = /(?:^|file:\/\/(?:localhost)?|[\s"'`(<>=:])\/(?:Users\/[\p{L}\p{M}\p{N}_.-]+|home\/[\p{L}\p{M}\p{N}_.-]+\/)/u
-const windowsHome = /(?:^|file:\/\/(?:\/|localhost\/)?|[\s"'`(<>=:])[a-z]:[\\/]+users[\\/]+[\p{L}\p{M}\p{N}_.-]+/iu
+const unixHome = /(?:^|file:\/\/(?:localhost)?|[\s"'`(<>=:\[\]|])\/(?:Users\/[\p{L}\p{M}\p{N}_.-]+|home\/[\p{L}\p{M}\p{N}_.-]+\/)/u
+const windowsHome = /(?:^|file:\/\/(?:\/|localhost\/)?|[\s"'`(<>=:\[\]|])[a-z]:[\\/]+users[\\/]+[\p{L}\p{M}\p{N}_.-]+/iu
 const internal = /https?:\/\/(?:[\w.-]+\.(?:internal|corp|local)\.*(?![\w.-])|claude\.ai\/code\/session_)/i
 
 function violation(text) {

@@ -541,7 +541,7 @@ export function requireTarget(expression, literal) {
     : literal(expression.argumentExpression) === 'require'
 }
 
-export function moduleEdges(parsed, paths = {}) {
+export function moduleEdges(parsed, paths = {}, matchesRequire = requireTarget) {
   const { verbatimModuleSyntax = false, importer = parsed.fileName } = paths
   const edges = []
   // Parentheses and assertions are erased by the compiler, so a name is read through them.
@@ -551,7 +551,6 @@ export function moduleEdges(parsed, paths = {}) {
     const specifier = literal(node)
     if (specifier !== null) edges.push({ specifier, typeOnly: typeOnly || declaration })
   }
-  const isRequireTarget = (expression) => requireTarget(expression, literal)
   // `every()` on an empty list is true, so `import {} from './x'` and `export {} from './x'` were
   // classified as entirely type-only and dropped. They import nothing by name and still load the
   // module for its side effects, which is a value edge.
@@ -611,7 +610,7 @@ export function moduleEdges(parsed, paths = {}) {
       // one argument made the import-attributes form invisible.
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length >= 1) {
         push(node.arguments[0], false)
-      } else if (isRequireTarget(node.expression) && node.arguments.length === 1) {
+      } else if (matchesRequire(node.expression, literal) && node.arguments.length === 1) {
         push(node.arguments[0], false)
       }
     }

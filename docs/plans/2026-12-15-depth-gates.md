@@ -9,7 +9,7 @@ Glossary: unchanged — there is no GLOSSARY.md, and the skill glossary referenc
 ADR: none — recorded as "Amendment 2026-12-15" in docs/0001-capability-first-modules.md, the repository's only ADR, following its 2026-11-23 amendment
 Prototype: not needed — no UI or state model; the observable is the advisory report, whose sections and classifications are fixed in Architecture, and the problem was drawn for the owner before this spec
 Seams: the CLI of rules/check-module-depth.mjs run in a sandbox project by scripts/validate-module-depth.mjs, as validate-module-cohesion.mjs drives the cohesion advisor; skill and contract prose through validate-docs.mjs, lint-no-content-duplication.mjs, lint-provenance.mjs and validate-scenarios.mjs
-Modules: rules/check-module-depth.mjs (new; interface: run from a project root, reads its contract, prints two sections and an unmeasured line, exit 0 on findings, non-zero on configuration errors); scripts/validate-module-depth.mjs (new validator); contract-paths.mjs unchanged
+Modules: rules/check-module-depth.mjs (new; interface: run from a project root, reads its contract, prints three sections and an unmeasured line, exit 0 on findings, non-zero on configuration errors); scripts/validate-module-depth.mjs (new validator); contract-paths.mjs shares requireTarget and lets the advisor check loader bindings in moduleEdges
 
 ## Definition of Ready
 - [x] Problem/baseline: a production adopter on 4.8.0 has about 95 600 route-private lines beside 137 000 in 23 capabilities, 305 of 1 664 surface names unconsumed outside their capability by a regex hand count (319 of 1 728 by the tool), and 793 of 918 capability test files importing private files; 4.8.0 has no rule or report for any of the three

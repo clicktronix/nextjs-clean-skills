@@ -409,6 +409,18 @@ try {
       ['app/(shell)/local:', 'query-hook']
     )
     expectReport(
+      'direct aliases preserve the callee binding through chains and stop on cycles',
+      {
+        [ROUTE + 'provider/_internal/ctx.ts']:
+          "import { createContext } from 'react'\nconst make = createContext\nconst alias = make\nexport const ctx = alias(null)\n",
+        [ROUTE + 'remote/_internal/data.ts']: "const request = fetch\nexport const load = () => request('/x')\n",
+        [ROUTE + 'local/_internal/view.ts']:
+          "import { format } from './format'\nconst createContext = format\nconst a = b, b = a\nexport const view = () => [createContext(), a()]\n",
+      },
+      ['provider: app/(shell)/provider/_internal/ctx.ts', 'fetch: app/(shell)/remote/_internal/data.ts'],
+      ['app/(shell)/local:']
+    )
+    expectReport(
       'namespaced provider',
       { [ROUTE + 'work/_components/ctx.tsx']: "import * as React from 'react'\nexport const Ctx = React.createContext(null)\n" },
       ['provider']
@@ -563,6 +575,11 @@ try {
               types: './src/modules/types/server.d.mts',
               default: './src/modules/runtime/server.mjs',
             },
+            '#with-effects': {
+              types: './src/modules/types/effects.d.mts',
+              import: './src/modules/effects/esm.mjs',
+              require: './src/modules/effects/cjs.cjs',
+            },
           },
         }))
         write('tsconfig.json', JSON.stringify({
@@ -586,11 +603,60 @@ try {
             'modules/runtime/server.mjs': { unconsumed: ['runtime'] },
           }
         )
+        write('tsconfig.json', JSON.stringify({
+          ...config,
+          compilerOptions: { ...config.compilerOptions, module: 'NodeNext', moduleResolution: 'NodeNext', verbatimModuleSyntax: true },
+        }))
+        expectReport(
+          'explicit type names resolve separately from mixed value bindings and verbatim side effects',
+          {
+            'src/modules/types/server.d.mts':
+              'export type Inline = string\nexport type ImportType = number\nexport type ExportType = number\n',
+            'src/modules/types/effects.d.mts': 'export type Effect = number\n',
+            'src/modules/runtime/server.mjs': 'export const imported = 1\nexport const exported = 1\nexport const untouched = 1\n',
+            'src/modules/effects/esm.mjs': 'console.log("esm")\n',
+            'src/modules/effects/cjs.cjs': 'console.log("cjs")\n',
+            [ROUTE + 'verbatim/page.ts']:
+              "export { type Inline as SiteType } from '#catalog'\n" +
+              "import { imported, type ImportType as Input } from '#catalog'\n" +
+              "export { exported, type ExportType as Output } from '#catalog'\n" +
+              "export { type Effect as PreservedEffect } from '#with-effects'\n" +
+              'export const model: Input = imported\n',
+          },
+          ['unmeasured: 1 imports', 'app/(shell)/verbatim/page.ts: #with-effects'],
+          [],
+          {
+            'modules/types/server.d.mts': { outside: ['Inline', 'ImportType', 'ExportType'] },
+            'modules/runtime/server.mjs': { outside: ['imported', 'exported'], unconsumed: ['untouched'] },
+          }
+        )
       } finally {
         write('package.json', originalPackage)
         write('tsconfig.json', originalConfig)
       }
     }
+    expectReport(
+      'each unresolved mixed declaration counts once, even when the same spelling occurs twice',
+      {
+        [WORK + 'server.ts']: 'export const maybe = 1\n',
+        [ROUTE + 'mixed/page.ts']:
+          "import { type Model, show } from '@/modules/work-items/missing'\n" +
+          "export { type Row, read } from '@/modules/work-items/missing'\n",
+      },
+      ['unmeasured: 2 imports', 'not measured: an unmeasured import could reach work-items'],
+      [],
+      { [SERVER]: {} }
+    )
+    expectReport(
+      'an exported import-equals escapes its namespace without a local use',
+      {
+        'src/modules/escaped/server.ts': 'export const first = 1\nexport const second = 2\n',
+        [ROUTE + 'import-equals/load.cts']: "export import api = require('@/modules/escaped/server')\n",
+      },
+      [],
+      [],
+      { 'modules/escaped/server.ts': { outside: ['first', 'second'] } }
+    )
     expectReport(
       'dynamic imports read by name',
       {
@@ -885,6 +951,50 @@ try {
         'modules/prefix-miss/server.ts': { unconsumed: ['outsideExact'] },
       }
     )
+    {
+      const tsconfigFile = path.join(sandbox, 'tsconfig.json')
+      const originalConfig = fs.readFileSync(tsconfigFile, 'utf8')
+      const config = JSON.parse(originalConfig)
+      try {
+        write('tsconfig.json', JSON.stringify({
+          ...config,
+          compilerOptions: {
+            ...config.compilerOptions,
+            baseUrl: 'src',
+            paths: {
+              '@/*': ['*'],
+              '@/feature/*': ['modules/compiler-only/*'],
+              typescript: ['modules/installed/missing'],
+            },
+          },
+        }))
+        expectReport(
+          'missing contract aliases preserve compiler paths and baseUrl without treating an installed package as missing',
+          {
+            'src/modules/compiler-only/server.ts': 'export const moreSpecific = 1\n',
+            'src/modules/base/server.ts': 'export const foundThroughBase = 1\n',
+            'src/modules/installed/server.ts': 'export const actuallyUnused = 1\n',
+            [ROUTE + 'j3/page.tsx']:
+              "import '@/feature/missing'\nimport 'modules/base/missing'\nimport 'typescript'\nexport default null\n",
+          },
+          [
+            'unmeasured: 2 imports',
+            'app/(shell)/j3/page.tsx: @/feature/missing',
+            'app/(shell)/j3/page.tsx: modules/base/missing',
+            'not measured: an unmeasured import could reach compiler-only',
+            'not measured: an unmeasured import could reach base',
+          ],
+          ['not measured: an unmeasured import could reach installed'],
+          {
+            'modules/compiler-only/server.ts': {},
+            'modules/base/server.ts': {},
+            'modules/installed/server.ts': { unconsumed: ['actuallyUnused'] },
+          }
+        )
+      } finally {
+        write('tsconfig.json', originalConfig)
+      }
+    }
     expectReport(
       'export * expands a resolvable target and counts a package target as unmeasured',
       {
@@ -956,6 +1066,33 @@ try {
       { [SERVER]: { unconsumed: ['cycleOne', 'cycleTwo'] } }
     )
 
+    expectReport(
+      'shadowed require and module in routes, tests and imported aliases do not load files',
+      {
+        [WORK + 'server.ts']: 'export const collision = 1\n',
+        [WORK + 'private.ts']: 'export const hidden = 1\n',
+        [WORK + 'unit.test.ts']: "export const run = (module) => module.require('./private')\n",
+        [ROUTE + 'item/_internal/label.ts']: "export const label = 'Label'\n",
+        [ROUTE + 'other/page.tsx']: "export const render = (require) => require('../item/_internal/label')\n",
+        [ROUTE + 'other/helper.ts']: "import { format as require } from './format.js'\nexport const view = require(" + alias + ")\n",
+      },
+      ['1 test file, 0 through surfaces, 0 domain, 0 private, 1 without a direct import from their capability'],
+      ['cross-route'],
+      { [SERVER]: { unconsumed: ['collision'] } }
+    )
+    expectReport(
+      'a constant first interpolation restricts the unmeasured target and cycles stop',
+      {
+        [WORK + 'server.ts']: 'export const maybe = 1\n',
+        'src/modules/billing/server.ts': 'export const unused = 1\n',
+        [ROUTE + 'consumer/page.tsx']:
+          "const link = '@/modules/' + 'work-items'\nconst a = b, b = a\n" +
+          'export const load = name => import(`${link}/${name}`)\nexport const other = () => import(a)\n',
+      },
+      ['unmeasured: 2 imports', 'not measured: an unmeasured import could reach work-items'],
+      [],
+      { [SERVER]: {}, 'modules/billing/server.ts': { unconsumed: ['unused'] } }
+    )
     expectReport(
       'a parameter named require or module is not a CommonJS loader',
       {
