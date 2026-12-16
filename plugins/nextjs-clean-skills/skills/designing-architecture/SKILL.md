@@ -1,57 +1,34 @@
 ---
 name: designing-architecture
 description: >-
-  Use when a task adds or moves behaviour across Next.js 16 App Router boundaries, including a new
-  Server Action or Route Handler whose owner or channel is unsettled. Decides capability ownership,
-  module placement, public surfaces, runtime channel (RSC, Server Action, Route Handler, stream, job),
-  trust boundaries, caching, failure ownership and dependency direction. Not for component structure,
-  state, forms or styling (use creating-react-components), nor for moving a repository onto this
-  architecture (use migrating-architecture).
+  Use when deciding who owns Next.js 16 App Router behavior, where code belongs, or how
+  modules communicate. Covers public APIs, data access, runtime channels, auth, caching
+  and failures. Not for UI structure (use creating-react-components) or repository
+  migration (use migrating-architecture).
 ---
 
 # Designing Architecture
 
-Check the documentation of the installed Next.js version before relying on framework-specific
-behavior.
-
-Normative source: [architecture contract](../../docs/architecture-contract.md) and
-[runtime boundaries](../../docs/runtime-boundaries.md). The references below explain how to apply
-them; where a reference disagrees, the normative source wins. Each document opens with a
-decision-to-section table.
+Use the project’s conventions. Apply the full contract only in adopted projects or
+when the user requests migration. Check the installed Next.js version before relying on a framework API.
+The [architecture contract](../../docs/architecture-contract.md) and
+[runtime boundaries](../../docs/runtime-boundaries.md) take precedence over examples.
 
 ## Decision Gate
 
-Always answer two questions:
+Find the owner, callers and runtime channels in the existing code. When the owner is clear,
+work there. If it is unclear, trace one concrete change from a caller. Which module should
+absorb it? A term can describe two different things if their permissions or lifecycles differ.
 
-1. Which product capability owns the behavior?
-2. Which named consumers and runtime channels need it?
-
-Resolve ownership in this order: existing product language and code -> one concrete lifecycle or
-authorization edge case -> coherent product goal -> capability owner. A brief's leading noun is not
-an owner. When one term names concepts with different lifecycle, authorization, or change authority,
-name them separately before choosing the boundary; do not group them in one capability.
-
-Only answer the following when the change actually touches them:
-
-- **Policy:** would deleting an operation move meaningful branching, projection, transaction intent,
-  or coordination into callers?
-- **Dependency:** must application behavior name a dependency independently of its technology?
-- **Coordination:** does cross-capability policy need an owning orchestrator?
-- **Trust:** is input untrusted or the channel protected, and where do authentication,
-  authorization, validation, and store predicates apply?
-- **Authority:** is Next.js authoritative, or a BFF for an external backend?
-- **Sharing:** do at least two real capabilities share identical meaning and lifecycle with no
-  natural owner; who maintains the narrow contract; when should it be demoted; and is coordination
-  now cheaper than duplication?
-
-Do not publish a full questionnaire when most answers are not applicable. Report the decisions that
-change the implementation and any unresolved trade-off.
+Only discuss choices that affect the change. For a proposed boundary, explain what it hides
+from the caller and how to test that promise. Use [shared admission](../../docs/architecture-contract.md#shared-admission)
+before introducing shared code.
 
 ## Place The Behavior
 
-Keep framework composition that belongs only to a route under `app/**`. Put reusable product
-behavior under the owning capability, using the project's configured module root. A typical private
-shape is:
+Keep presentation and framework wiring with the route. Follow
+[Route-Private Code](../../docs/architecture-contract.md#route-private-code) for ownership.
+In an adopted project, use only the segments the capability needs.
 
 ```text
 domain/       pure invariants and calculations
@@ -61,36 +38,19 @@ client/       browser-owned async lifecycle
 ui/           reusable capability UI
 ```
 
-Create only segments required by current behavior. Do not add forwarding operations, mirrored
-repository ports, empty folders, or broad barrels to make the tree look complete.
+Put helpers beside their consumers and row mapping beside its adapter. For placement questions,
+see [imports](references/placement/modules-and-imports.md),
+[granularity](references/placement/capability-granularity.md) or
+[cohesion](references/placement/module-cohesion.md). The optional `rules/check-module-depth.mjs`
+report identifies code to inspect. Findings alone require no move or deletion.
 
-Keep capability-specific helpers inside the owning capability, not in a global utility bucket:
-domain invariants and calculations in `domain/**`, provider-row and wire-format mapping beside the
-private adapter in `server/**`, everything else beside its consumers. File counts and `lib` naming
-do not decide ownership; details are in module cohesion below.
+Expose a [public surface](../../docs/architecture-contract.md#public-surfaces) for a real caller.
+Use `contracts.ts` for shared pure rules. Keep query keys private unless server hydration and a
+browser query need the same key, in which case use `query-cache.ts`.
 
-Read only the reference needed for the current decision:
-[modules and imports](references/placement/modules-and-imports.md) or
-[granularity](references/placement/capability-granularity.md). For a module whose internal folders,
-helpers, test support, or filenames are unclear, read
-[module cohesion](references/placement/module-cohesion.md).
-
-Publish a root surface only for a named external consumer. Use the project's admitted vocabulary;
-the bundled contract uses `server.ts`, `rsc.ts`, `actions.ts`, `client.ts`, `ui.ts`,
-`contracts.ts`, `query-cache.ts`, `stream.ts`, and `job.ts`. Keep implementations private and
-exports explicit. A pure rule that a neighbour's domain, a server operation and the browser all need
-goes out once, through `contracts.ts`.
-
-Create `query-cache.ts` only when one serializable key identity has both a server
-prefetch/hydration consumer and a browser query consumer; otherwise keep the key private.
-
-Use an application operation, port, or orchestrator only when its deletion test identifies policy
-that otherwise leaks into callers. Adapter count, test mocks, and possible future providers are
-evidence, not gates.
-
-For CRUD against one local store, start with the outer channel calling a server service.
-Authentication, validation, row mapping, cache invalidation, failure translation, and the names
-`list`, `create`, or `rename` do not by themselves justify `application/` or one wrapper per action.
+For simple CRUD, start with a channel calling a server service. Add an operation, port or
+orchestrator when removing it would push policy or coordination into callers. A possible
+future provider or a mock alone does not justify another layer.
 
 For a non-obvious operation or dependency seam, read only the relevant reference:
 [operation gate](references/use-cases/when-a-use-case-exists.md),
@@ -116,17 +76,16 @@ For an HTTP, stream, or failure boundary, read only the relevant reference:
 [capture ownership](references/errors/failure-at-the-boundary.md), or
 [error taxonomy](references/errors/error-taxonomy.md).
 
-For protected channels, authenticate at entry before decoding input, authorize product behavior in policy, and enforce
-applicable ownership or tenant predicates at the store boundary. Validate untrusted input at trust
-entry and provider output when it becomes trusted. Public channels may mark these concerns `N/A`.
+On protected channels, authenticate before decoding input. Authorize the operation in policy
+and scope store access to the permitted user or tenant. Validate untrusted input at entry and
+check provider output before trusting it.
 
-Expected outcomes leave the outer channel as typed values. Let unexpected failures reach one outer capture
-owner. Keep redirect and not-found control flow outside generic catches.
-Where they can still reach a `catch`, it calls `unstable_rethrow(error)` first
-([RSC Reads](../../docs/runtime-boundaries.md#rsc-reads)).
+Return expected outcomes as typed values. Report unexpected failures once at the outer boundary.
+Keep redirects and not-found responses outside generic catches. If a catch can intercept them,
+call `unstable_rethrow(error)` first ([RSC Reads](../../docs/runtime-boundaries.md#rsc-reads)).
 
-When Next.js is a BFF for an authoritative backend, keep remote policy authoritative instead of
-rebuilding its domain and application layers locally.
+If a backend owns a rule, keep it there. A Next.js frontend can adapt the response without
+rebuilding the backend’s domain model.
 
 For data, provider, or security boundaries, read only the relevant reference:
 [authority and transactions](references/outbound/authority-and-transactions.md),
@@ -137,22 +96,10 @@ For data, provider, or security boundaries, read only the relevant reference:
 [environment validation](references/security/env-validation.md), or
 [RLS](references/outbound/supabase-rls.md).
 
-## Adoption Boundary
-
-Apply the full capability-first enforcement floor only when the repository already adopted it or the
-task explicitly requests migration. That floor includes contract roots, dependency classification,
-cycle and boundary checks, optional database-resource ownership, and production build proof.
-
-For an ordinary change in another architecture, preserve local conventions. Improve the specific
-ownership or runtime boundary at issue without installing this plugin's topology, registries, or
-migration tooling.
-
 ## Verification
 
-For a proposal or review, explain the relevant owner, consumers, channels, and trade-offs; do not
-claim runtime proof without a candidate. For an implementation, run the project's focused tests and
-static checks. Run a production build when server/client separation or another build-time boundary
-changed.
+For code changes, run relevant project tests and static checks. Build for production when a
+build-time boundary changes, such as the server/client split. Report what you verified.
 
 For cache or verification details, read only the relevant reference:
 [cache tiers](references/caching/cache-tiers.md),

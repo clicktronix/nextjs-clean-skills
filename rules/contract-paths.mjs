@@ -528,8 +528,21 @@ function bundlerEntries(directory, remembered) {
  * Every static module-loading form, with its kind. Callers decide whether type-only edges matter;
  * cycle detection keeps them because the contract requires an acyclic module graph.
  */
-export function moduleEdges(parsed, paths = {}) {
-  const { verbatimModuleSyntax = false, importer = parsed.fileName } = paths
+// `require`, `module.require` and `module['require']`, and nothing else. Accepting any property
+// access named `require` read `loader.require(name)` — an ordinary method call on somebody's
+// object — as a module edge. `literal` reads a string argument the way the caller unwraps it.
+export function requireTarget(expression, literal) {
+  if (ts.isIdentifier(expression)) return expression.text === 'require'
+  const receiver = ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression)
+  if (!receiver) return false
+  if (!ts.isIdentifier(expression.expression) || expression.expression.text !== 'module') return false
+  return ts.isPropertyAccessExpression(expression)
+    ? ts.isIdentifier(expression.name) && expression.name.text === 'require'
+    : literal(expression.argumentExpression) === 'require'
+}
+
+export function moduleEdges(parsed, paths = {}, matchesRequire = requireTarget) {
+  const { verbatimModuleSyntax = false, importer = parsed.fileName, splitInlineTypes = false } = paths
   const edges = []
   // Parentheses and assertions are erased by the compiler, so a name is read through them.
   const bare = (node) => node && ts.skipOuterExpressions(node)
@@ -537,18 +550,6 @@ export function moduleEdges(parsed, paths = {}) {
   const push = (node, typeOnly) => {
     const specifier = literal(node)
     if (specifier !== null) edges.push({ specifier, typeOnly: typeOnly || declaration })
-  }
-  // `require` and `module.require` / `module['require']`, and nothing else. Accepting any property
-  // access named `require` read `loader.require(name)` — an ordinary method call on somebody's
-  // object — as a module edge.
-  const isRequireTarget = (expression) => {
-    if (ts.isIdentifier(expression)) return expression.text === 'require'
-    const receiver = ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression)
-    if (!receiver) return false
-    if (!ts.isIdentifier(expression.expression) || expression.expression.text !== 'module') return false
-    return ts.isPropertyAccessExpression(expression)
-      ? ts.isIdentifier(expression.name) && expression.name.text === 'require'
-      : literal(expression.argumentExpression) === 'require'
   }
   // `every()` on an empty list is true, so `import {} from './x'` and `export {} from './x'` were
   // classified as entirely type-only and dropped. They import nothing by name and still load the
@@ -559,23 +560,25 @@ export function moduleEdges(parsed, paths = {}) {
     !verbatimModuleSyntax && elements.length > 0 && elements.every((element) => element.isTypeOnly)
   // A declaration file is erased whole: whatever an edge in it is written as, it loads nothing.
   const declaration = parsed.isDeclarationFile
+  const pushNamed = (specifier, typeOnly, elements) => {
+    push(specifier, typeOnly)
+    if (splitInlineTypes && !declaration && !typeOnly && elements?.some((element) => element.isTypeOnly)) {
+      push(specifier, true)
+    }
+  }
   const visit = (node) => {
     if (ts.isImportDeclaration(node)) {
       const clause = node.importClause
       const bindings = clause?.namedBindings
-      const typeOnly = Boolean(
-        clause &&
-          (clause.isTypeOnly ||
-            (!clause.name && bindings && ts.isNamedImports(bindings) && allTypeOnly(bindings.elements)))
-      )
-      push(node.moduleSpecifier, typeOnly)
+      const elements = bindings && ts.isNamedImports(bindings) ? bindings.elements : undefined
+      const typeOnly = Boolean(clause?.isTypeOnly || (!clause?.name && elements && allTypeOnly(elements)))
+      pushNamed(node.moduleSpecifier, typeOnly, elements)
     }
     if (ts.isExportDeclaration(node) && node.moduleSpecifier) {
       const clause = node.exportClause
-      const typeOnly = Boolean(
-        node.isTypeOnly || (clause && ts.isNamedExports(clause) && allTypeOnly(clause.elements))
-      )
-      push(node.moduleSpecifier, typeOnly)
+      const elements = clause && ts.isNamedExports(clause) ? clause.elements : undefined
+      const typeOnly = Boolean(node.isTypeOnly || (elements && allTypeOnly(elements)))
+      pushNamed(node.moduleSpecifier, typeOnly, elements)
     }
     if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
       push(node.moduleReference.expression, Boolean(node.isTypeOnly))
@@ -609,7 +612,7 @@ export function moduleEdges(parsed, paths = {}) {
       // one argument made the import-attributes form invisible.
       if (node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length >= 1) {
         push(node.arguments[0], false)
-      } else if (isRequireTarget(node.expression) && node.arguments.length === 1) {
+      } else if (matchesRequire(node.expression, literal) && node.arguments.length === 1) {
         push(node.arguments[0], false)
       }
     }

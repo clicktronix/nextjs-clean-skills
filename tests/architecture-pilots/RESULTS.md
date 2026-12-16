@@ -19,11 +19,9 @@ ADR acceptance is a maintainer decision, not a replacement isolated experiment.
   `candidate-plan.json`.
 - The provider replay has a separate composition control at `37b9f97`; the corrected swap is
   `759276b`. The original `69060dd` result is retained only as superseded evidence.
-- The layer-first replay is published at
-  `fullstack-ai-template@research/layer-first-baseline-replays`, head `46b5bc5`. `bun run check`
+- External layer-first replay at `46b5bc5`. `bun run check`
   and the full `991`-test suite pass.
-- The real App Router pilot is published at
-  `fullstack-ai-template@research/capability-next-pilot`, head `0a3eeca`. It passes `bun run check`,
+- External App Router pilot at `0a3eeca`. It passes `bun run check`,
   `990` tests, and a Next.js 16.2.10 production build.
 
 ## Illustrative Change Touch Sets

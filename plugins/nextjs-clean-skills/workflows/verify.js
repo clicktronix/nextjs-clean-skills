@@ -1,10 +1,10 @@
 export const meta = {
   name: 'verify',
   description:
-    'The two judgement calls of a capability migration, in parallel, over one check record the session already produced: an adversarial review of the properties static rules cannot prove, and an advisory change-radius estimate. Behaviour and architecture verdicts are not agents — bin/migration.mjs computes them from the same record. args: { repo, capability, recordPath, diffBase, contractSource, ordinaryChange?, baselineRadius?, reviewerBudget? }.',
+    'Review a migration from one check record. Compare change radius only when both estimates can be made. Args: { repo, capability, recordPath, diffBase, contractSource, ordinaryChange?, baselineRadius?, reviewerBudget? }.',
   whenToUse:
     'Called by the migrating-architecture skill after it moved a capability and ran the owned check (`migration.mjs record`). Never call it on a stale record: run `migration.mjs record-fresh` first.',
-  phases: [{ title: 'Verify', detail: 'review and radius, both read the owner\'s check record' }],
+  phases: [{ title: 'Verify', detail: 'review and optional comparison use the same check record' }],
 }
 
 // One record, two readers. The check command was run once by the session as its own
@@ -30,6 +30,7 @@ const DIFF_BASE = ARGS.diffBase || ''
 const SRC = ARGS.contractSource || ''
 const ORDINARY = ARGS.ordinaryChange || ''
 const BASELINE_RADIUS = ARGS.baselineRadius || ''
+const compareRadius = Boolean(ORDINARY && BASELINE_RADIUS)
 const BUDGET = typeof ARGS.reviewerBudget === 'number' && ARGS.reviewerBudget > 0 ? ARGS.reviewerBudget : 60
 if (!REPO) return { error: 'args.repo is required' }
 if (!CAP || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(CAP)) return { error: 'args.capability is required and must be kebab-case' }
@@ -82,12 +83,12 @@ const tasks = [
   () => agent(
     `Adversarial review of the migration of "${CAP}" in ${REPO}, read against \`git diff ${DIFF_BASE}\`.\n\n` +
     RECORD_BLOCK + '\n' +
-    `## Review exactly the properties static rules cannot prove\nThey are listed in ${SRC}/docs/adoption-and-enforcement.md under "What Static Rules Cannot Prove" and in ${SRC}/rules/README.md. ` +
-    'For each: does the migrated capability satisfy it, with file:line evidence? A finding restates nothing; it names a place and what is wrong.\n\n' +
+    `Review the properties relevant to this diff under "What Static Rules Cannot Prove" in ${SRC}/docs/adoption-and-enforcement.md. Cite file:line and the consequence for each finding.\n\n` +
     '## Also check\n- every moved file lost its obsolete old path in this same change;\n- no compatibility bucket, re-export tunnel, or eslint-disable was introduced;\n' +
+    '- flag unnecessary forwarding wrappers and duplicated auth or error reporting;\n' +
     '- a declared channel change (Server Action → GET, etc.) has its behaviour risk named.\n\n' +
     '## Boundary and test audit\n' +
-    'Private directory shape and helper filenames are advisory; they alone do not justify a must-fix finding or a revise verdict. Review actual responsibilities and consumers.\n' +
+    'Treat layout and depth reports as leads only. Require a concrete ownership, dependency or behaviour problem before requesting changes.\n' +
     '- test-only probes and fixtures remain behind test boundaries and production surfaces do not export them;\n' +
     '- runtime schemas and TypeScript types do not duplicate the same shape without an intentional contract distinction;\n' +
     '- every root `query-cache.ts` has a named server prefetch/hydration consumer and browser query consumer; otherwise its keys are private to the owning runtime;\n' +
@@ -99,15 +100,15 @@ const tasks = [
     { label: 'review', phase: 'Verify', schema: REVIEW_SCHEMA }
   ),
 ]
-if (ORDINARY) {
+if (compareRadius) {
   tasks.push(() => agent(
     `Estimate the change radius AFTER the migration of "${CAP}" in ${REPO}, for comparison with the recorded before-estimate. This is an estimate and is reported as advice.\n\n` +
     RECORD_BLOCK + '\n' +
     '## The ordinary follow-up change\n' + ORDINARY + '\n\n' +
-    '## Before (recorded, verbatim)\n' + (BASELINE_RADIUS || '(not recorded — then answer direction "unknown")') + '\n\n' +
+    '## Before (recorded, verbatim)\n' + BASELINE_RADIUS + '\n\n' +
     '## Now\nDo NOT implement the change. Determine the touch set it would require in the migrated tree: every file that would have to be edited and how many distinct areas they span. ' +
-    'Compare with the before set; say whether the radius shrank, stayed the same, or grew, and count forwarding wrappers the migration introduced plus any auth or error-reporting logic now duplicated. ' +
-    'A radius that grew is a real result — report it. Read only.\n\nStructured output only.',
+    'Compare the files and areas with the baseline. Say whether the radius shrank, stayed the same or grew. ' +
+    'Read only.\n\nStructured output only.',
     { label: 'radius', phase: 'Verify', schema: RADIUS_SCHEMA }
   ))
 }
@@ -118,11 +119,11 @@ const [review, radius] = await parallel(tasks)
 // an unfinished review. The owner decides whether to re-run it or verify the axis itself. It
 // is not a failed migration.
 const reviewComplete = !!review && review.budgetExhausted !== true
-log('Verify: review ' + (reviewComplete ? review.verdict : 'no verdict') + (ORDINARY ? '; radius ' + (radius ? radius.direction : 'not reported') : ''))
+log('Verify: review ' + (reviewComplete ? review.verdict : 'no verdict') + (compareRadius ? '; radius ' + (radius ? radius.direction : 'not reported') : ''))
 return {
   recordPath: RECORD,
   review: reviewComplete ? review : null,
   partialReview: review && !reviewComplete ? review : null,
-  radius: ORDINARY ? radius || null : null,
-  noVerdict: [...(reviewComplete ? [] : ['review']), ...(ORDINARY && !radius ? ['radius'] : [])],
+  radius: compareRadius ? radius || null : null,
+  noVerdict: [...(reviewComplete ? [] : ['review']), ...(compareRadius && !radius ? ['radius'] : [])],
 }

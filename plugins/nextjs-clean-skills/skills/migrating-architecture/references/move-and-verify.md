@@ -31,6 +31,12 @@ The check is your child process; the record says when it ended. Silence means lo
 process, not "stalled". `reviewerBudget` is a turn count, not a runtime limit; on exhaustion the
 reviewer returns no verdict for that axis, and you re-run it or read it yourself.
 
+## Deleting a test
+
+Apply [refactoring without losing coverage](../../designing-architecture/references/quality/testing-by-capability.md#refactoring-without-losing-coverage).
+Cite the before and after runs and the failure you reproduced. For example, allow a declined
+payment to create an order. Check that the caller’s test catches the order, then undo the change.
+
 ## Fix rounds
 
 A fix subagent gets the behaviour output, census counts, and must-fix findings: surgical edits,

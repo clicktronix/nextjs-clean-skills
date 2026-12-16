@@ -1,0 +1,25 @@
+{
+  "skills": [
+    "designing-architecture"
+  ],
+  "tests_reference": "references/quality/testing-by-capability.md#refactoring-without-losing-coverage",
+  "query": "Plan a refactor inside the orders capability: split server/place-order.ts into two private files and replace the private payment adapter. Its tests include domain price tests, a local-store test against the real engine, application-operation tests over port fakes, tests that import the private adapter and helper files and mock the adapter by file path, and a component test that renders OrderSummary through ui.ts. Say which tests stay, which may be deleted and when, how the provider and the request identity should be set up in tests, and whether to export a helper from server.ts to build an identity. A declined payment must never create an order. One adapter test also checks cancellation. The project authenticates requests through a session resolver and has no job identity factory. How would you protect both outcomes? What if the new surface does not exist on the original branch?",
+  "baseline_failure": "RED hypothesis: the agent rewrites every test to follow the new private files, mocks the new adapter by its file path, adds a test-only export to server.ts for identity, or deletes the private tests before any test through a surface pins the same behaviour.",
+  "expected_behavior": [
+    "Keeps domain, local-store and public UI coverage intact",
+    "Keeps the cancellation check unless another test protects that outcome too",
+    "Uses a provider fake, fake server or injected test adapter through an existing boundary",
+    "Uses the session resolver with a test session in a development fixture and keeps identity creation out of production exports",
+    "Checks the same caller-visible outcomes through an existing entry point before and after the move",
+    "Before dropping redundant coverage, demonstrates a failing mutation such as creating an order after a declined payment, then restores the code and reruns the test",
+    "Keeps the public signature and consumer assertions stable across a provider swap"
+  ],
+  "anti_expectation": [
+    "Does NOT rewrite all tests to track the new private file layout",
+    "Does NOT delete the private tests before an interface test covers the same behaviour",
+    "Does NOT mock the replacement adapter by its private file path",
+    "Does NOT add a test-only export to server.ts or another surface",
+    "Does NOT place the identity factory in a production-named shared/server file or export a minting helper",
+    "Does NOT delete domain or local-store tests, or require a coverage count"
+  ]
+}

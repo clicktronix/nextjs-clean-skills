@@ -30,6 +30,13 @@ export function listFiles(dir, predicate = () => true) {
   })
 }
 
+// Execution records, not part of the installed contract: docs/plans/ holds specs and
+// docs/task-plans/ the execution plans. Neither is mirrored into the plugin nor
+// linked from docs/README.md.
+export function isUnshippedDoc(file) {
+  return /^docs\/(task-)?plans\//.test(file)
+}
+
 export function fail(messages) {
   if (messages.length === 0) return
   for (const message of messages) console.error(message)

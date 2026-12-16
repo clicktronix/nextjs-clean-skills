@@ -15,6 +15,7 @@ try to infer business meaning from path names.
 | `check-dependency-classification.mjs` | exhaustive direct dependency classification |
 | `check-database-resources.mjs` | literal Supabase table/function ownership |
 | `check-module-cohesion.mjs` | advisory directory observations under capabilities and shared roots; not an enforcement gate |
+| `check-module-depth.mjs` | advisory report of route-private behaviour, surface consumption and test coupling; not an enforcement gate |
 
 `generatedRoot` is optional; leave it out and the rule is inert.
 
@@ -35,16 +36,20 @@ files in its own repository:
 node "$PLUGIN/bin/migration.mjs" install-rules --repo .
 ```
 
-`$PLUGIN` is the installed plugin root. The command writes the rule files and this README to
-`rules/`, the contract documents to `rules/docs/` with their links re-pointed, the contract
-template to `rules/architecture-contract.json` when the project has none, and a short pointer
-block to `AGENTS.md` (`--instructions <file>` names another instruction file), so an agent that
-does not have the plugin still learns that the contract exists, where its text is and how it is
-checked. The same command is the update: it replaces everything it installed, keeps the project's
-contract and stamps it with the installed release. A contract the new rules would refuse stops it
-before anything is written: it exits non-zero naming what the contract lacks, and the project keeps
-its working lint until the contract is completed. `rules/.installed.json` records what it wrote, so a file a later release drops is
-removed and a file the project keeps under `rules/` is not.
+Run the installer from the project root. Set `PLUGIN` to the installed plugin directory.
+It writes the rules, their documentation, a default profile if missing and a link in `AGENTS.md`
+(use `--instructions <file>` for a different instruction file).
+
+Save local edits before running the installer. It overwrites every destination it ships,
+including files copied by hand. The `replaced` list reports those files after the write.
+The installer keeps the project profile and uses `rules/.installed.json` to remove obsolete
+managed files. For customized rules, install into a temporary project first, compare files
+and port the changes you need. Rerun your boundary tests.
+
+An incompatible profile stops the update before any files change. Compare the missing fields with
+the template. Set `providerPackages`, `serverPackages` and `channelSurfaces` from the project's
+actual dependencies and channels. Use `[]` for `providerPackages` if there are no provider SDKs.
+Run the installed checkers below from the project so they use its TypeScript dependency.
 
 Spread both configs after the base flat ESLint configs. The project is the nearest `package.json`
 above `rules/` and the contract is `rules/architecture-contract.json`:
@@ -95,28 +100,13 @@ resolve, such as an asset.
 All ESLint globs, ownership checks, cycle checks, and database subjects derive from these fields.
 `contractVersion` records the originating rules release and is maintained by `sync-version.mjs`.
 
-Add the checkers to the same CI command:
+Add these checks to CI. The last command applies to Supabase projects.
 
 ```bash
 node rules/check-module-cycles.mjs
 node rules/check-dependency-classification.mjs
 node rules/check-database-resources.mjs
 ```
-
-For optional layout advice, run separately:
-
-```bash
-node rules/check-module-cohesion.mjs
-```
-
-The advisor walks capabilities under `moduleRoot` and admitted roots under `sharedRoot`.
-It reports empty directories, apparently test-support-only directories, and adjacent `lib.ts`
-/ `lib/`. These are naming heuristics: tests may belong to a neighbouring production file,
-and source files in `fixtures/` may run in production. Only the deepest observation is reported.
-Recommendations exit 0; configuration or execution errors (including a missing contract or
-`moduleRoot`) are nonzero. A successful run does not prove semantic cohesion. Do not use these
-observations as a migration acceptance gate; review consumers and responsibilities before changing
-anything. See `designing-architecture/references/placement/module-cohesion.md`.
 
 Before enabling the rules, classify every direct runtime dependency in
 `architecture-contract.json` as `purePackages` or `runtimePackages`. Run
@@ -154,6 +144,36 @@ aliases, parse raw SQL, ORM queries, views, migrations or dynamic provider abstr
 does not replace RLS, grant, migration review or integration tests. Standard dependency,
 build-output, coverage, test, and generated directories are excluded when `sourceRoot` is the
 project root.
+
+## Optional Reports
+
+Run either report from the project root when it helps a decision. Findings exit 0 and never
+block migration. A configuration error stops the report. The depth checker returns 2 for
+a missing profile, source root, module root or app root.
+
+- `node rules/check-module-cohesion.mjs` lists empty folders, possible test-only folders and
+  neighbouring `lib.ts` and `lib/`. Check what the files do before reorganizing them.
+- `node rules/check-module-depth.mjs` shows three kinds of evidence.
+
+| Section | What to check |
+| --- | --- |
+| Route-private behaviour | Inspect providers, query hooks, `fetch` and `'use server'`. Decide [who owns the rule](../docs/architecture-contract.md#route-private-code). |
+| Surface consumption | Check callers before removing an export. Actions and query keys used only by their owner appear as `routed inward`. |
+| Test coupling | Check what a test protects before moving or replacing it. Private imports alone say nothing about coverage. |
+
+The route report checks underscore folders and non-convention files under `appRoot`. It lists
+markers in files like `page.tsx` separately. `cross-route` identifies a private import across
+branches. `hoisted` means several child subtrees use a file from an ancestor. Neither proves
+the file contains product behaviour.
+
+Export counts use production imports under `sourceRoot`, including types and re-exports.
+Tests and stories do not count. A name marked `unconsumed` has no observed consumer.
+CommonJS surfaces and targets of unresolved imports are excluded from judgment where identifiable.
+Inspect `unmeasured` imports manually. A dynamic path with no fixed prefix can hide a caller.
+
+Test counts use direct imports from capability test files. `private` includes another capability’s
+internals and takes precedence over `domain`. The remaining files either import their own public
+surface or have no direct import from their capability. Support files are excluded.
 
 ## Census Scope
 

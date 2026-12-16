@@ -81,12 +81,12 @@ change unexpected-error reporting policy. Touched files were recorded before imp
 files, test files, architecture roots, duplicated auth/wiring/cache blocks, boundary parses, and
 public surfaces were counted after.
 
-The layer-first replay is published at `fullstack-ai-template@research/layer-first-baseline-replays`.
+The layer-first replay used an external repository.
 In the provider-swap replay, swapping the source changes the public server composition and private
 adapter, but not RSC, action, or HTTP callers.
 
-A real App Router pilot at `fullstack-ai-template@research/capability-next-pilot` (`0a3eeca`)
-complements the fixtures. Its Server Action accepts `FormData`, identity and provider effects are
+A historical App Router pilot in that repository complements the fixtures. Its Server Action
+accepts `FormData`, identity and provider effects are
 resolved inside capability composition, its `route.ts` exports `GET`, and a Next.js 16.2.10
 production build passes. A deliberate Client Component import of the server surface fails that
 build through `server-only`.
@@ -169,3 +169,18 @@ Four decisions change the contract rather than its enforcement:
 Channel entry order is corrected to authenticate before decoding, and a reaction to a
 neighbour's write is named as orchestrator policy. No comparative agent evaluation was run for
 this amendment.
+
+## Amendment 2026-12-15
+
+A [production review](./evidence.md#depth-of-capabilities) found that product decisions had
+accumulated in pages and many tests depended on private files. We adopted three guidelines.
+
+- Keep display state and shared route layouts in the route tree. Put product decisions behind
+  the owning capability’s API.
+- Check who uses an export before changing it. Actions and query keys often serve their owner.
+- Preserve observable behaviour during refactors. Keep tests of public interfaces, domain rules
+  and local stores. Replace private tests only when their coverage is redundant.
+
+The optional depth report shows where to look. Counts cannot establish ownership or coverage.
+We rejected size thresholds and lines per export because neither measures what callers must know.
+No comparative agent evaluation was run for this amendment.

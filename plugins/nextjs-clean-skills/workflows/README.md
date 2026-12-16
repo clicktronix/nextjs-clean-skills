@@ -30,8 +30,9 @@ Workflow({ name: 'nextjs-clean-skills:verify', args: {
   recordPath: '/abs/path/to/target/.nextjs-clean-migration/records/<id>.json',
   diffBase: '<commit the migration diff is read against>',
   contractSource: '/abs/path/to/the/installed/plugin/root',
-  ordinaryChange: 'add an optional field to a work item and show it in the list',   // optional
-  baselineRadius: '7 files across 4 roots',                                          // optional
+  // Supply both fields to compare the files touched before and after the move.
+  ordinaryChange: 'add an optional field to a work item and show it in the list',
+  baselineRadius: '7 files across 4 roots',
   reviewerBudget: 60,                                                                // turns, optional
 }})
 ```

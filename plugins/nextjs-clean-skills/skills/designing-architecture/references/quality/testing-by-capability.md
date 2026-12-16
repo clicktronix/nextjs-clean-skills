@@ -2,16 +2,16 @@
 
 **Scope: stack (Next.js App Router)**
 
-Tests cross the same surface as production callers:
+Test a public API as its callers use it. Choose the narrowest test that can catch the failure.
 
 | Surface | Assert | Run against |
 | --- | --- | --- |
-| domain | pure invariants and calculations | no runtime |
-| application operation | policy and projection outcomes | narrow dependency fakes |
-| local private store | queries, policies, transactions, row mapping | real local engine |
-| privileged cached read | a call with one scope returns no row of another | real local engine seeded with two scopes |
+| domain | pure invariants, calculations | no runtime |
+| application operation | policy and projection outcomes | dependency fakes |
+| local private store | queries, policies, transactions, row mapping | real local engine, never faked |
+| privileged cached read | a scope never returns another scope's rows | real local engine seeded with two scopes |
 | remote adapter | timeout, retry, auth, mapping, cancellation | fake server/provider contract |
-| trusted `server.ts` surface | explicit identity, policy, mapping, silent propagation | private collaborators |
+| trusted `server.ts` surface | explicit identity, policy, mapping, silent propagation | public API with a fake provider |
 | RSC, Route Handler, or action | channel decoding, native result, report once | capability surface |
 | stream | commit, cancellation, idle timeout, resume | event generator |
 | job | retry, deadline, idempotency, dead-letter | worker harness |
@@ -19,18 +19,25 @@ Tests cross the same surface as production callers:
 | UI | rendered behavior and accessibility | public data/action contract |
 | e2e | route, auth, store, browser, build | real stack |
 
-Assert outcomes, not incidental call mechanics. A call assertion is valid only when the call is the
-rule: a dependent read must happen after IDs are derived, a non-idempotent request is not retried, or
-one cache owner is invalidated.
+Check call counts or order only when required, e.g. charge once.
 
-Do not fake a local engine when its query, policy, or transaction is the behavior under test.
+Use a fake server, replace the provider package or inject an adapter at an existing boundary.
+Mocking private paths couples tests to file layout. For trusted calls, use the project's
+[identity fixture](../../../../docs/architecture-contract.md#shared-admission).
 
-An operation with no observable policy to assert fails the deletion test. Test the private store or
-public surface instead.
+## Refactoring without losing coverage
 
-## Moving existing behaviour
+Cover untested outcomes at risk before moving code, including cancellation or denied access
+where relevant. Run tests before and after. Preserve interface, domain and local-store coverage.
+Keep private tests for failures the public tests miss.
 
-Record the relevant existing tests on the source tree and rerun them after the move. Add negative
-cases where the move risks changing policy, ordering, cancellation, mapping or runtime wiring.
-Use a mutation when it proves an otherwise uncertain assertion; do not require a named mutation
-for every moved test. Keep a Hook wiring test when behaviour moves out of React.
+Before removing a redundant private test during migration:
+
+1. Match each outcome to a retained caller test. An existing route, action or public function
+   works before a new capability API exists.
+2. Run it before and after the move with the same consumer assertions.
+3. Temporarily break the rule. Confirm the test fails for that reason, restore and rerun.
+   Each failure proves only the outcome it exercised.
+
+Routine edits need no mutation. Update tests for intentional rule changes or removals.
+Keep a wiring test when a Hook still connects the UI to extracted logic.

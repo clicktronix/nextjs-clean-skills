@@ -43,11 +43,11 @@ try {
   fs.symlinkSync(path.join(root, 'node_modules'), path.join(repo, 'node_modules'), 'dir')
   write(
     'tsconfig.json',
-    `${JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '@/*': ['./src/*'] }, module: 'esnext', moduleResolution: 'bundler' }, include: ['src'] })}\n`
+    `${JSON.stringify({ compilerOptions: { baseUrl: '.', paths: { '~/*': ['./src/*'] }, module: 'esnext', moduleResolution: 'bundler' }, include: ['src'] })}\n`
   )
   write('src/modules/orders/server/store.ts', 'export const listOrders = () => []\n')
   write('src/modules/orders/server.ts', "export { listOrders } from './server/store'\n")
-  write('src/app/bad/page.ts', "import { listOrders } from '@/modules/orders/server/store'\nexport default listOrders\n")
+  write('src/app/bad/page.ts', "import { listOrders } from '~/modules/orders/server/store'\nexport default listOrders\n")
   write(
     'eslint.config.mjs',
     [
@@ -113,19 +113,42 @@ try {
 
   // An update is the same command: the project's contract and instructions survive, the rule files
   // are replaced, and running it twice changes nothing.
-  const edited = { ...contract, sourceRoot: 'src', purePackages: ['valibot', 'zod'] }
+  write('package.json', JSON.stringify({
+    private: true,
+    type: 'module',
+    dependencies: { zod: '1.0.0', react: '19.0.0', 'example-ui': '1.0.0' },
+  }))
+  const edited = {
+    ...contract,
+    importAliases: { '~/': 'src/' },
+    purePackages: ['zod'],
+    runtimePackages: ['react', 'example-ui'],
+    providerPackages: [],
+    serverPackages: [],
+    projectExtensions: { owner: 'orders' },
+  }
+  write('src/app/page.ts', "import { listOrders } from '~/modules/orders/server'\nexport default listOrders\n")
   write('rules/architecture-contract.json', `${JSON.stringify(edited, null, 2)}\n`)
   write('rules/eslint-boundaries.mjs', 'export default []\n')
   const before = (() => { install(); return { rules: snapshot(), agents: read('AGENTS.md') } })()
   const second = install()
   const after = { rules: snapshot(), agents: read('AGENTS.md') }
   if (JSON.stringify(before) !== JSON.stringify(after)) errors.push('install-rules is not idempotent')
-  if (JSON.stringify(JSON.parse(read('rules/architecture-contract.json')).purePackages) !== '["valibot","zod"]') {
+  if (JSON.stringify(JSON.parse(read('rules/architecture-contract.json'))) !== JSON.stringify(edited)) {
     errors.push("install-rules overwrote the project's contract")
   }
   if (read('rules/eslint-boundaries.mjs').length < 1000) errors.push('install-rules did not replace a stale rule file')
   if ((after.agents.match(/nextjs-clean-skills:start/g) ?? []).length !== 1) errors.push('AGENTS.md carries the block more than once')
   if (second.status !== 0) errors.push(`install-rules failed on an update: ${JSON.stringify(second.value)}`)
+
+  const classification = spawnSync(process.execPath, ['rules/check-dependency-classification.mjs'], { cwd: repo, encoding: 'utf8' })
+  if (classification.status !== 0) {
+    errors.push('custom dependency profile failed: ' + classification.stdout + classification.stderr)
+  }
+  const depth = spawnSync(process.execPath, ['rules/check-module-depth.mjs'], { cwd: repo, encoding: 'utf8' })
+  if (depth.status !== 0 || !depth.stdout.includes('consumed outside: listOrders')) {
+    errors.push('installed depth report missed the custom alias: ' + depth.stdout + depth.stderr)
+  }
 
   // A file a later release no longer ships is removed, because the installer recorded that it
   // wrote it; a file the project put beside the rules is not the installer's to delete.

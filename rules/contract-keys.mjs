@@ -22,6 +22,15 @@ const OPTIONAL_LISTS = ['neutralSurfaces', 'contractSurfaces']
 
 const isStringList = (values) => Array.isArray(values) && values.every((value) => typeof value === 'string')
 
+// Both the installer and the runtime report all outdated lists in one pass.
+function listProblems(contract) {
+  const lists = [
+    ...REQUIRED_LISTS.filter((name) => !isStringList(contract[name])),
+    ...OPTIONAL_LISTS.filter((name) => contract[name] !== undefined && !isStringList(contract[name])),
+  ]
+  return lists.map((name) => `${name} must be an array of strings`)
+}
+
 export function isWithin(root, candidate) {
   const relative = path.relative(root, candidate)
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`))
@@ -67,13 +76,12 @@ export function resolveContract(projectRoot, contract) {
   if (!contract || typeof contract !== 'object' || Array.isArray(contract)) {
     throw new Error('the contract must be a JSON object')
   }
-  for (const name of REQUIRED_LISTS) {
-    if (!isStringList(contract[name])) throw new Error(`${name} must be an array of strings`)
-  }
-  for (const name of OPTIONAL_LISTS) {
-    if (contract[name] !== undefined && !isStringList(contract[name])) {
-      throw new Error(`${name} must be an array of strings`)
-    }
+  const problems = listProblems(contract)
+  if (problems.length) {
+    const hint = REQUIRED_LISTS.some((name) => contract[name] === undefined)
+      ? '. Run install-rules in a scratch project and fill the missing lists for your own dependencies and channels'
+      : ''
+    throw new Error(problems.join(', ') + hint)
   }
   const sourceRoot = projectPath(projectRoot, 'sourceRoot', contract.sourceRoot)
   const moduleRoot = projectPath(projectRoot, 'moduleRoot', contract.moduleRoot)
@@ -113,14 +121,9 @@ export function resolveContract(projectRoot, contract) {
 }
 
 export function contractProblems(projectRoot, contract) {
-  // An older contract usually lacks several lists at once, so those are named together; the
-  // loader itself stops at the first.
   if (contract && typeof contract === 'object' && !Array.isArray(contract)) {
-    const lists = [
-      ...REQUIRED_LISTS.filter((name) => !isStringList(contract[name])),
-      ...OPTIONAL_LISTS.filter((name) => contract[name] !== undefined && !isStringList(contract[name])),
-    ]
-    if (lists.length > 0) return lists.map((name) => `${name} must be an array of strings`)
+    const problems = listProblems(contract)
+    if (problems.length) return problems
   }
   try {
     resolveContract(projectRoot, contract)

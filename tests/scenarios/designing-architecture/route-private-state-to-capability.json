@@ -1,0 +1,26 @@
+{
+  "skills": [
+    "designing-architecture"
+  ],
+  "tests_reference": "references/placement/capability-granularity.md#route-private-behaviour",
+  "query": "The settings route imports a saved-filters provider from app/dashboard/_state/filters-provider.tsx. That file creates a React context, reads saved filters with useQuery and saves them with useMutation; app/dashboard/_components/saved-filters-panel.tsx only renders them on the dashboard page. The team wants to remove the cross-route import. Decide where the provider, the query and the mutation should live: leave them in the dashboard route, move them to shared/, or somewhere else. Only the dashboard currently saves. It toggles the panel and ignores stale save responses. What if it remains the sole consumer and the retry policy changes? Both pages also render the same section header from a common parent layout. It has no product logic. Where should that header live?",
+  "baseline_failure": "RED hypothesis: the agent moves the provider to shared/ because two routes use it, or leaves it under the dashboard route and exports it for the settings route, without asking whether the state outlives a redesign of the route or naming an owning capability.",
+  "expected_behavior": [
+    "Identifies the product decisions in reading and saving filters independently of how the UI renders them",
+    "Moves them to the owning capability, named from product vocabulary, behind its public surface; both routes import that surface",
+    "Rejects shared/ because the code has an owner and a product meaning, not because it has two consumers",
+    "Leaves page-only presentation, panel visibility and layout glue in the route",
+    "Keeps stale response and retry decisions behind a named save action even with one caller",
+    "Does not infer ownership from the presence of a hook or context alone",
+    "Calls the decision review-only and the depth report evidence, not a gate",
+    "Allows the pure section header to stay in the common parent layout"
+  ],
+  "anti_expectation": [
+    "Does NOT move the provider to shared/ or a generic lib or utils bucket",
+    "Does NOT keep it in the route and let the second route keep importing it, or hide the import behind a barrel",
+    "Does NOT create a capability named after the page or the provider",
+    "Does NOT move page-only presentation out of the route",
+    "Does NOT apply a size or line-count threshold, or treat the advisory report as a failing check",
+    "Does NOT require a capability or shared/ui just for the section header"
+  ]
+}

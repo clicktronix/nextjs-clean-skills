@@ -26,11 +26,10 @@ Structural measurements were anchored on 2026-07-26:
 | Service-backed product B | service-backed product without equivalent rules |
 | A reference template | reference implementation |
 
-The three codebases are private, so their names and commits are not published here. Every number in
-this document was measured on those private repositories at the anchor date and is recorded as a
-finding; a reader cannot reproduce it from this repository. What a reader can reproduce is the
-measurement itself: `scripts/measure-evidence.mjs` (source repository only) takes a commit of their own codebase, reads it,
-and rejects an empty application inventory.
+The installed documentation omits the names and revisions of the three private codebases. The
+structural counts record observations from the anchor date. In the plugin source repository,
+`scripts/measure-evidence.mjs` measures a commit from a reader's own codebase and rejects an empty
+application inventory.
 
 ### Forwarding Application Modules
 
@@ -96,7 +95,11 @@ report-once behavior, and cross-capability policy.
 The original acceptance pilots encode six architecture properties as ten historical mutations.
 Current portable tooling checks the seven-property floor with boundary mutations and resolver,
 cycle and runtime-marker canaries. The validators emit current counts; they are coverage counts,
-not competing architecture taxonomies. A historical Next.js 16.2.10 pilot at `0a3eeca` recorded a passing production
+not competing architecture taxonomies. The plugin source repository keeps the historical control
+revisions in `tests/architecture-pilots/results.json` outside the installed payload. Replaying those
+controls requires the external checkout. Run `npm run validate:pilots` in the plugin source
+repository to exercise the public fixtures.
+A historical Next.js 16.2.10 pilot recorded a passing production
 build and 990 tests. Its internal request-identity resolution predates the current explicit-identity
 contract; it is not a current integration qualification. A deliberate Client Component import of
 `server.ts` failed that build through
@@ -139,10 +142,10 @@ Full details are in
 
 ## Agent Evaluation
 
-The focused inventory contains 21 `designing-architecture` scenarios:
+The focused inventory contains 23 `designing-architecture` scenarios:
 
 - 5 contain recorded baseline observations;
-- 16 remain RED hypotheses;
+- 18 remain RED hypotheses;
 
 Those counts describe the reference-level inventory, not the comparative release matrix below.
 
@@ -205,3 +208,27 @@ one-model, one-framing result is targeted evidence rather than a new release gat
 - Agent evaluations measure responses under a fixed scenario/model/framing matrix, not long-term
   maintainability.
 - The template migration is complete. Product migrations still require separate, product-owned PRs.
+
+## Depth Of Capabilities
+
+Measured on 2026-12-15 on one production adopter of release 4.8.0, private like the products above.
+Its 23 capabilities held about 137 000 production lines; route-private code held about 95 600 more.
+
+`rules/check-module-depth.mjs` found behaviour markers in 10 of 44 routes with private code.
+It also found 20 files used by multiple child subtrees and no cross-route imports. Shared layout
+alone does not count as a behaviour marker.
+
+| Export usage | Names |
+| --- | ---: |
+| Outside the capability | 1,409 |
+| Only inside the capability | 39 |
+| Actions or query keys routed inward | 156 |
+| No observed consumer | 124 |
+| Total | 1,728 |
+
+All imports were measured. Of 918 capability test files, 22 used only their own public surfaces,
+190 reached domain code, 688 imported other private files and 18 had no direct production import
+from their capability. These counts describe imports, not coverage.
+
+A source check of 10 names with no observed consumer and 5 flagged routes confirmed the signals.
+Some names appeared only in tests or stories. Each move still needs an ownership decision.

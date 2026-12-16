@@ -4,12 +4,12 @@
   "controls": {
     "sourceBaseline": "0bae9739e5d688f55ebe971658ce4b533a24daf3",
     "baselineReplay": {
-      "repository": "https://github.com/clicktronix/fullstack-ai-template",
+      "repository": "reference-template",
       "branch": "research/layer-first-baseline-replays",
       "head": "46b5bc548ac6ccece58501ca23e06acdf680636f"
     },
     "nextIntegration": {
-      "repository": "https://github.com/clicktronix/fullstack-ai-template",
+      "repository": "reference-template",
       "branch": "research/capability-next-pilot",
       "head": "0a3eeca514896f6efd67b8a773c0230b839cb251",
       "nextVersion": "16.2.10",
